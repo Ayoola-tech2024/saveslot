@@ -914,6 +914,17 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
       Array.isArray(r["slots"]),
   );
   if (r["level"] === "schema") {
+    const doc = obj(r["document"]);
+    const dropNotes: Line[] = [];
+    for (const x of arr(doc["tables"])) {
+      const tb = obj(x);
+      const rows = obj(tb["profile"])["rows"];
+      if (typeof rows === "number" && rows > 0) {
+        dropNotes.push(
+          t`${tableOf(tb["name"] ?? tb["table"])}: dropping it takes its ${count(rows)} records out of current reads; they stay in the history, and it cannot be made a current table again.`,
+        );
+      }
+    }
     return {
       json: true,
       lead: [
@@ -921,6 +932,7 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
         who?.schema === true
           ? t`${tableOf(r["slot"])} · schema v${count(r["sv"])}: the full schema document and the slot's policy (read-only), as JSON. To change the schema, edit this document and submit it without the tags.`
           : t`${tableOf(r["slot"])} · schema v${count(r["sv"])}: the full schema document and the slot's policy (read-only), as JSON.`,
+        ...dropNotes,
       ],
     };
   }
@@ -944,6 +956,12 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
       out.push(
         t`${tableOf(tb["table"])} (${kind}) ${stored(String(tb["description"] ?? ""))}${aliasesOf(tb["aliases"])}${ruled}${profileOf(tb)}${linkFactsOf(tb)}`,
       );
+      const rows = obj(tb["profile"])["rows"];
+      if (typeof rows === "number" && rows > 0) {
+        out.push(
+          t`  dropping it takes its ${count(rows)} records out of current reads; they stay in the history, and it cannot be made a current table again.`,
+        );
+      }
       const key = arr(tb["entity_key"]);
       if (key.length > 0) out.push(t`  entity key: ${join(key.map(fieldOf), t`, `)}`);
       // The source key (05 §6 `slot_list` «来源键»), its fields as the table declares them.
