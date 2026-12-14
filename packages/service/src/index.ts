@@ -7,6 +7,7 @@ export * from "./artifact-register-file.ts";
 export * from "./artifact-register-server.ts";
 export * from "./artifact-requests.ts";
 export * from "./artifact-settle.ts";
+export type { WriteExtras } from "./artifacts/writes.ts";
 export * from "./auth.ts";
 export * from "./call-records.ts";
 export * from "./caller-source.ts";

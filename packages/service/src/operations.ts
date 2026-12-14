@@ -59,6 +59,7 @@ import {
   artifactDelete,
   artifactRestore,
   artifactUpdate,
+  type WriteExtras,
 } from "./artifacts/writes.ts";
 import type { Principal, PrincipalScope, Scope } from "./auth.ts";
 import type { ServedTenant } from "./callers.ts";
@@ -549,6 +550,13 @@ export async function runOperation(o: {
    * appends: appended, replayed or none, with the operation and restore count), for its record.
    */
   readonly onEffect?: (effect: CallEffect) => void;
+  /**
+   * What a surface gives an operation besides its parameters, which no caller can set: for
+   * `artifact.create` and `artifact.update`, the Spec's text as the request's body held it, stored
+   * as it is (01-spec-format §1); for `artifact.get`, the Artifact's parameters of its query string
+   * (`WriteExtras`).
+   */
+  readonly extras?: WriteExtras;
 }): Promise<unknown> {
   const { ctx, params } = o.call;
   const store = o.tenant.store;
@@ -626,9 +634,12 @@ export async function runOperation(o: {
             cursors: o.cursors,
             params,
             warn: o.warn,
+            ...(o.operation === "artifact.get" && o.extras?.queryParams !== undefined
+              ? { queryParams: o.extras.queryParams }
+              : {}),
           };
-          if (o.operation === "artifact.create") return artifactCreate(call);
-          if (o.operation === "artifact.update") return artifactUpdate(call);
+          if (o.operation === "artifact.create") return artifactCreate(call, o.extras);
+          if (o.operation === "artifact.update") return artifactUpdate(call, o.extras);
           if (o.operation === "artifact.restore") return artifactRestore(call);
           if (o.operation === "artifact.delete") return artifactDelete(call);
           return o.operation === "artifact.list"
