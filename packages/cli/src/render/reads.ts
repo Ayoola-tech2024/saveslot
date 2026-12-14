@@ -309,7 +309,7 @@ function pageOf(r: R, shown: number, unit: () => Part[]): Line[] {
   return out;
 }
 
-/** `saveslot query` (06 §4.7): the table, its rows with their marks, the page. */
+/** `saveslot record read` (06 §4.7): the table, its rows with their marks, the page. */
 export function queryResult(r: QueryResult): Line[] {
   const rows = r.rows;
   return [
@@ -324,7 +324,7 @@ export function queryResult(r: QueryResult): Line[] {
 const NUMERIC: ReadonlySet<string> = new Set(["integer", "decimal", "quantity"]);
 
 /**
- * `saveslot sql` (06 §4.7): a compact table. The slots read and their schema versions, the marks
+ * `saveslot record sql` (06 §4.7): a compact table. The slots read and their schema versions, the marks
  * over the rows read, the columns (a quantity's with its unit), a line per row, the page. A
  * number column's decimal text is shown as a number when it is one; every other cell is a value,
  * inside.
@@ -458,7 +458,7 @@ function timelinePremiseLines(premises: readonly unknown[]): Line[] {
   });
 }
 
-/** `saveslot history --as-of` (06 §4.7): the rows as they were then, not for writing. */
+/** `saveslot history as-of` (06 §4.7): the rows as they were then, not for writing. */
 export function asOfResult(r: AsOfResult): Line[] {
   const at = obj((r as unknown as R)["as_of"]);
   const rows = r.rows;

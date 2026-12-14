@@ -50,7 +50,7 @@ Linux 上 `saveslot` 这个包需要 glibc。Alpine 这类 musl 发行版（包�
 
 ## 2. Agent 怎么连
 
-Agent 经 **MCP** 连 saveslot（第 1 章介绍过：Agent 调用外部工具的一种通用协议，Claude Code、Codex 这类 Agent 都支持）。接上以后，Agent 的工具列表里会多出 saveslot 的一组工具。工具名是"组_动作"：组是 saveslot 里的一类东西，动作写在后面（`record_write` 是往记录里写）。宿主显示时会带上服务名，所以名字本身不带前缀。
+Agent 经 **MCP** 连 saveslot（第 1 章介绍过：Agent 调用外部工具的一种通用协议，Claude Code、Codex 这类 Agent 都支持）。接上以后，Agent 的工具列表里会多出 saveslot 的一组工具。工具名是"组_动作"：组是 saveslot 里的一类东西，动作写在后面，与 CLI 的命令一一对应（`record_write` 就是 `saveslot record write`）。宿主显示时会带上服务名，所以名字本身不带前缀。
 
 ### 工具
 
@@ -136,7 +136,7 @@ Agent 的宿主直接走远程 MCP，地址形如 `https://<域名>/mcp`。授�
 
 授权页上每一项都有默认值：名字取宿主自报的名称，权限是宿主请求的那些、全部预先勾上（宿主什么都没请求时是全部四项，见下面的权限表）；不改就只点一次。
 
-宿主怎么向服务器表明自己是谁，有两种做法。多数宿主在自己的域名下放一份说明（客户端 ID 元数据文档），授权页上显示的是这个域名。不放说明的宿主（Cursor 这类）走**动态注册**：先自动登记一下，拿到一个客户端 ID 再来授权。登记的名称是它自己填的，没人核实，所以这时授权页上能当作身份的只有"授权后回到哪里"（一个网址的域名、这台电脑，或者某个应用），名称放在引号里当作自述；权限的默认勾选和别的宿主一样，应用请求的都预先勾上，不想给的自己去掉。登记本身不在服务器里留任何记录。部署方可以用 `SAVESLOT_OAUTH_DCR=off` 关掉动态注册（第 13 章第 2 节）。部署方还可以用 `SAVESLOT_KNOWN_APPS` 给一份应用名单（名称、图标和它的域名）：请求来自名单上应用的域名时，授权页显示名单上的名称和图标，不再说"自称"。这样授权出来的连接实例能看到全部 slot（含以后新建的）。要一个只碰某几个 slot 的凭证（比如连接器），在命令行里用 `saveslot connect http --profile <名字> --slots …` 签发静态令牌。一次授权就是一个连接实例；之后在命令行里用 `saveslot connections list` 能看到它，改名、吊销照常。
+宿主怎么向服务器表明自己是谁，有两种做法。多数宿主在自己的域名下放一份说明（客户端 ID 元数据文档），授权页上显示的是这个域名。不放说明的宿主（Cursor 这类）走**动态注册**：先自动登记一下，拿到一个客户端 ID 再来授权。登记的名称是它自己填的，没人核实，所以这时授权页上能当作身份的只有"授权后回到哪里"（一个网址的域名、这台电脑，或者某个应用），名称放在引号里当作自述；权限的默认勾选和别的宿主一样，应用请求的都预先勾上，不想给的自己去掉。登记本身不在服务器里留任何记录。部署方可以用 `SAVESLOT_OAUTH_DCR=off` 关掉动态注册（第 13 章第 2 节）。部署方还可以用 `SAVESLOT_KNOWN_APPS` 给一份应用名单（名称、图标和它的域名）：请求来自名单上应用的域名时，授权页显示名单上的名称和图标，不再说"自称"。这样授权出来的连接实例能看到全部 slot（含以后新建的）。要一个只碰某几个 slot 的凭证（比如连接器），在命令行里用 `saveslot connect http --profile <名字> --slots …` 签发静态令牌。一次授权就是一个连接实例；之后在命令行里用 `saveslot connection list` 能看到它，改名、吊销照常。
 
 宿主那一侧的添加命令同样由 `saveslot connect <宿主> --profile cloud` 打印出来（自部署换成它的 profile）。这条命令里没有令牌，凭证由宿主自己走 OAuth 取得，所以加 `--apply` 时由 saveslot 代为执行。只有网页界面的宿主（Claude 网页端、ChatGPT 这类）没有命令可执行，要在它的界面里手动填地址：这一步 saveslot 消不掉。要填的地址用 `saveslot connect generic --profile cloud` 取得（`connect` 没有这些宿主的名字）。
 
@@ -160,9 +160,9 @@ $ saveslot connect http --name "手环 · 连接器" --slots health
 
 ## 3. 人怎么用：命令行
 
-第一版不做图形界面的 App。人要做的事都经**命令行工具** `saveslot` 来做，或者交代给 Agent 去做。
+**命令行工具** `saveslot` 主要是给有 shell 的 Agent 用的：它的命令与 MCP 工具一一对应（`saveslot record write` 就是 `record_write`）。人很少自己敲，多是交代给 Agent；人自己用它做的，是接入、运维，以及只有本人能做的那几件（签发与吊销连接、导出导入等），这时 Agent 把命令交给你运行。
 
-人用命令行做的事：
+命令行能做的事：
 
 | 做什么 | 命令 |
 |---|---|
@@ -170,11 +170,12 @@ $ saveslot connect http --name "手环 · 连接器" --slots health
 | 分步：初始化、启动、停止本机服务，看状态 | `saveslot init`、`saveslot start`、`saveslot stop`、`saveslot status` |
 | 逐项自检（服务、权限、同步盘、各宿主里的条目、数据规模） | `saveslot doctor` |
 | 建 slot | `saveslot slot create`；也可以让 Agent 经 `slot_create` 起草、你同意后建（默认签发的连接实例就能这样做） |
-| 给 Agent 签发、查看、吊销凭证 | `saveslot connect`、`saveslot connections list / revoke` |
+| 给 Agent 签发、查看、吊销凭证 | `saveslot connect`、`saveslot connection list / revoke`；给有 shell 的 Agent 签发令牌：`saveslot connect shell` |
 | 打印放进宿主长期记忆或规则文件的文案与接入收尾话术 | `saveslot snippet` |
-| 处理待处理事项 | `saveslot pending`、`saveslot pending show`、`saveslot pending resolve` |
-| 删除与宽限期内撤回（预览、确认、按预览的句柄执行、撤回） | `saveslot delete`、`saveslot delete preview`、`saveslot delete apply`、`saveslot delete cancel` |
-| 查数据、看历史 | `saveslot query`、`saveslot history`、`saveslot sql`、`saveslot sources` |
+| 处理待处理事项 | `saveslot pending list`、`saveslot pending show`、`saveslot pending resolve` |
+| 删除与宽限期内撤回（预览、确认、按预览的句柄执行、撤回） | `saveslot deletion preview`、`saveslot deletion apply`、`saveslot deletion cancel` |
+| 查数据、看历史 | `saveslot record read`、`saveslot record sql`、`saveslot history show`、`saveslot source find` |
+| 写入（只凭 Agent 的连接实例令牌） | `saveslot record write`、`saveslot record undo`、`saveslot record upsert` |
 | 看谁读过什么 | `saveslot reads` |
 | 校验、对拍（对拍这一版尚未提供） | `saveslot verify`、`saveslot verify --replay` |
 | 导出（可选口令加密）、导入到空的账户 | `saveslot export`、`saveslot import` |
@@ -232,11 +233,11 @@ $ saveslot connect http --name "手环 · 连接器" --slots health
 - **要"A 可写、B 只读"，就签发两个连接实例。**
 - 第一版能限定到 slot 为止；某张表、某个字段只给某个 Agent 看，是后续版本的事。
 
-典型的用法是给连接器：它只该碰自己负责的那个 slot。`saveslot setup` 签发的都是范围为全部的连接实例，要限定就用 `saveslot connect --slots` 单独签发，或之后用 `saveslot connections slots` 改它的范围。
+典型的用法是给连接器：它只该碰自己负责的那个 slot。`saveslot setup` 签发的都是范围为全部的连接实例，要限定就用 `saveslot connect --slots` 单独签发，或之后用 `saveslot connection slots` 改它的范围。
 
 需要知道的限制：
 
-- **权限签发后不能改，slot 范围可以改。** 要改权限就吊销重签；slot 范围用 `saveslot connections slots <名字> <slot>,<slot>`（或 `--all`）随时增减，不换令牌，从这个连接实例的下一个请求起生效。
+- **权限签发后不能改，slot 范围可以改。** 要改权限就吊销重签；slot 范围用 `saveslot connection slots <名字> <slot>,<slot>`（或 `--all`）随时增减，不换令牌，从这个连接实例的下一个请求起生效。
 - **令牌只显示一次。** saveslot 只保存它的哈希。丢了就吊销重签。
 - **吊销立即生效。** 令牌外泄时这是收回权限的手段。吊销只是让这个凭证之后的请求被拒，不删除任何东西：它写过的数据还在，记的仍是它的名字，显示时名字后标"已吊销"；它发起而还没处理的事项（冲突、待确认等）照常留着，由用户或别的有权限的连接实例处理。吊销之后它的名字**仍然占用**，不能再签发同名的连接实例：历史里同一个名字只指一个主体。
 
@@ -250,7 +251,7 @@ $ saveslot connect http --name "手环 · 连接器" --slots health
 
 本机模式下，用户会话的凭证是用户主目录里的一个文件。一个有 shell 权限的 Agent（能在终端里执行命令的那种）读得到它，也能直接运行 `saveslot` 命令，这时它做的事都记在用户名下，和真人操作分不开。saveslot 防不住这一类程序。
 
-如果希望有 shell 的 Agent 也留下自己的痕迹，给它一个连接实例令牌，让它带着这个令牌运行命令行工具。
+这是一条照实写明的界限，不是给 Agent 走的路：Agent 的规则要它把只有你能做的命令交给你运行，自己不用你的会话去做。给有 shell 的 Agent 一个自己的连接实例令牌（`saveslot connect shell`，把令牌放进宿主给这个 Agent 的环境设置，不放进你自己的登录 shell），它做的事就记在它名下；业务写入的命令也只认这种令牌。凭你的会话、而不是在终端里运行的命令，在读取记录里标明"非交互"，事后看得出来。
 
 ## 5. 上手流程（本机模式）
 
@@ -467,7 +468,7 @@ $ saveslot export --encrypt -o saveslot-2026-11.ndjson.age
 
 删除登记和连接实例的状态要起作用，前提是它们没有跟着数据一起被拨回去。
 
-- **本机模式的默认布局下，数据目录和控制面都在 `~/.saveslot/` 里。** 系统级备份通常把两者一起恢复，登记和连接实例的状态也回到了过去。这时 saveslot 补不了，也发现不了：删掉的内容回来，吊销过的连接实例重新能用，收窄过的范围回到收窄之前。恢复之后请用 `saveslot connections list` 核对一遍，该吊销的再吊销，该收窄的再收窄。只有把数据目录另放别处、并且只恢复了数据目录时，补删和补回才有效。另放别处的办法是初始化时指定：`saveslot init --data-dir <路径>`。
+- **本机模式的默认布局下，数据目录和控制面都在 `~/.saveslot/` 里。** 系统级备份通常把两者一起恢复，登记和连接实例的状态也回到了过去。这时 saveslot 补不了，也发现不了：删掉的内容回来，吊销过的连接实例重新能用，收窄过的范围回到收窄之前。恢复之后请用 `saveslot connection list` 核对一遍，该吊销的再吊销，该收窄的再收窄。只有把数据目录另放别处、并且只恢复了数据目录时，补删和补回才有效。另放别处的办法是初始化时指定：`saveslot init --data-dir <路径>`。
 - **服务器模式下控制面的库和租户的库被一起恢复**，同样发现不了。
 - **极窄的窗口里，一次撤回可能丢。** 撤回删除的事务已经提交、登记还没来得及改成"已撤回"时进程崩溃，随后又恰好恢复到了撤回之前的备份：那次撤回丢失，删除照常执行。这和"备份之后的任何写入都随恢复丢失"是同一类损失，方向是多删。
 
