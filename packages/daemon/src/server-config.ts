@@ -483,10 +483,21 @@ export function readServerConfig(
     }) ?? false;
   const webOrigin = webOn
     ? take("SAVESLOT_WEB_ORIGIN", true, (s) => {
-        const one = origins(s);
+        // Named without its value: only the two lists' entries are (06-cli §4.1).
+        let one: string[];
+        try {
+          one = origins(s);
+        } catch (e) {
+          if (!(e instanceof Bad)) throw e;
+          throw new Bad(
+            "not an origin as a browser sends it: https://host[:port] in lower case, no default port, no path or trailing / (http:// on a loopback host only)",
+          );
+        }
         if (one.length !== 1) throw new Bad("one origin");
         const o = one[0] as string;
-        if (pub !== undefined && new URL(o).hostname === new URL(pub).hostname) {
+        // One host name, however written: a trailing dot is the same name to DNS.
+        const name = (u: string) => new URL(u).hostname.replace(/\.$/, "");
+        if (pub !== undefined && name(o) === name(pub)) {
           throw new Bad(
             "its host is SAVESLOT_PUBLIC_URL's: the viewer origin is a host of its own",
           );

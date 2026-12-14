@@ -518,6 +518,35 @@ describe("the server mode's configuration", () => {
         SAVESLOT_WEB_ORIGIN: "https://view.example.com,https://other.example.com",
       }),
     ).toEqual([{ kind: "malformed", variable: "SAVESLOT_WEB_ORIGIN", what: "one origin" }]);
+    // The same host on another port, or written with a trailing dot: the same host name.
+    for (const [pub, origin] of [
+      ["https://saveslot.example.com", "https://saveslot.example.com:8443"],
+      ["https://saveslot.example.com.", "https://saveslot.example.com"],
+    ]) {
+      expect(
+        problems({
+          ...GOOD,
+          SAVESLOT_PUBLIC_URL: pub,
+          SAVESLOT_WEB: "on",
+          SAVESLOT_WEB_ORIGIN: origin,
+        }),
+        `${pub} ${origin}`,
+      ).toEqual([
+        {
+          kind: "malformed",
+          variable: "SAVESLOT_WEB_ORIGIN",
+          what: "its host is SAVESLOT_PUBLIC_URL's: the viewer origin is a host of its own",
+        },
+      ]);
+    }
+    // Not an origin: said without its value.
+    const bad = problems({
+      ...GOOD,
+      SAVESLOT_WEB: "on",
+      SAVESLOT_WEB_ORIGIN: "https://view.example.com/secret-path",
+    });
+    expect(bad).toHaveLength(1);
+    expect(JSON.stringify(bad)).not.toContain("secret-path");
     const on = readServerConfig({
       ...GOOD,
       SAVESLOT_WEB: "on",

@@ -91,7 +91,7 @@ SELECT pg_reload_conf();
 
 **生产部署不要在 `SAVESLOT_ALLOWED_ORIGINS` 里写 `http://localhost` 这类来源。** 写了，本机上任何一个开发中的网页都能跨源调用接口（虽然仍要令牌）。
 
-**打开网页查看界面。** 网页查看界面由同一组进程提供，但在单独的主机名上：`SAVESLOT_WEB=on` 时，按请求里写的 `Host` 区分，`SAVESLOT_PUBLIC_URL` 的主机名是服务，`SAVESLOT_WEB_ORIGIN` 的主机名是查看界面，两个都不是的请求答 421（`/health` 与 `/ready` 不看主机名）。打开它要做这几件事：
+**打开网页查看界面。** 这需要带着查看界面文件的 saveslot 版本；不带的版本在 `SAVESLOT_WEB=on` 时拒绝启动（退出码 5，并说明原因）。网页查看界面由同一组进程提供，但在单独的主机名上：`SAVESLOT_WEB=on` 时，按请求里写的 `Host` 区分，`SAVESLOT_PUBLIC_URL` 的主机名是服务，`SAVESLOT_WEB_ORIGIN` 的主机名是查看界面，两个都不是的请求答 421（`/health` 与 `/ready` 不看主机名）。打开它要做这几件事：
 
 - 给查看界面一个单独的主机名，比如 `saveslot.example.com` 旁边的 `view.saveslot.example.com`，DNS 记录指向与服务相同的负载均衡或反向代理。
 - 证书覆盖这个主机名：单独一张，或者名字里包含它的那张。

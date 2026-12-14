@@ -5,8 +5,9 @@
 // so that a read with no Artifact is let through too. Fictional names.
 
 import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
+import { connect } from "node:net";
 import { join } from "node:path";
 import {
   addLocalUser,
@@ -125,6 +126,21 @@ function send(
 
 const json = (r: Reply) => JSON.parse(r.body);
 
+/** A request written as it is on the socket (two `Host` headers, say): the status line's code. */
+function raw(s: RunningServer, text: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const sock = connect(s.address.port, s.address.host);
+    let got = "";
+    sock.setEncoding("latin1");
+    sock.on("data", (c: string) => {
+      got += c;
+    });
+    sock.on("error", reject);
+    sock.on("close", () => resolve(Number(got.slice(9, 12))));
+    sock.write(text);
+  });
+}
+
 /** The viewer's built files, as the build lays them out: an entry page and a hashed script. */
 const VIEWER_FILES = join(root, "viewer");
 const ENTRY =
@@ -133,6 +149,17 @@ mkdirSync(join(VIEWER_FILES, "assets"), { recursive: true });
 writeFileSync(join(VIEWER_FILES, "index.html"), ENTRY);
 writeFileSync(join(VIEWER_FILES, "assets", "index-Ab12Cd34.js"), "export {};\n");
 writeFileSync(join(VIEWER_FILES, ".hidden"), "never served");
+// A file of the build not named with a hash, though its name looks like one: never cached for long.
+writeFileSync(join(VIEWER_FILES, "assets", "chart-renderer.js"), "export {};\n");
+// The build's manifest: only what it lists is hashed.
+mkdirSync(join(VIEWER_FILES, ".vite"), { recursive: true });
+writeFileSync(
+  join(VIEWER_FILES, ".vite", "manifest.json"),
+  JSON.stringify({ "index.html": { file: "assets/index-Ab12Cd34.js", isEntry: true } }),
+);
+// A link out of the files, to a file beside them.
+writeFileSync(join(root, "outside.js"), "a secret\n");
+symlinkSync(join(root, "outside.js"), join(VIEWER_FILES, "assets", "out-Zz99Yy88.js"));
 const pkce = () => {
   const verifier = randomBytes(32).toString("base64url");
   return { verifier, challenge: createHash("sha256").update(verifier).digest("base64url") };
@@ -560,6 +587,28 @@ describe("the web viewer's routes, server mode", () => {
           "Misdirected Request\n",
         ]);
       }
+      // The viewer's host on another port is not the viewer origin.
+      expect(
+        (
+          await send(s, {
+            path: "/web/session",
+            host: `${VIEWER_HOST}:8443`,
+            headers: { cookie: w.cookie },
+          })
+        ).status,
+      ).toBe(421);
+      // Two Host headers, either order: 400.
+      for (const [a, b] of [
+        [VIEWER_HOST, SERVICE_HOST],
+        [SERVICE_HOST, VIEWER_HOST],
+      ]) {
+        expect(
+          await raw(
+            s,
+            `GET /web/session HTTP/1.1\r\nHost: ${a}\r\nHost: ${b}\r\nConnection: close\r\n\r\n`,
+          ),
+        ).toBe(400);
+      }
       for (const path of ["/health", "/ready"])
         expect((await send(s, { path, host: "elsewhere.example" })).status, path).toBe(200);
       // X-Forwarded-Host names the other origin: not read.
@@ -645,7 +694,12 @@ describe("the web viewer's routes, server mode", () => {
         "text/javascript; charset=utf-8",
         "public, max-age=31536000, immutable",
       ]);
+      // A name that only looks hashed: not in the manifest, so not cached for long.
+      const plain = await viewer("/assets/chart-renderer.js");
+      expect([plain.status, plain.headers["cache-control"]]).toEqual([200, "no-cache"]);
       for (const path of [
+        "/.vite/manifest.json",
+        "/assets/out-Zz99Yy88.js",
         "/.hidden",
         "/assets/missing.js",
         "/assets/..%2findex.html",
@@ -670,6 +724,26 @@ describe("the web viewer's routes, server mode", () => {
         "same-origin",
       ]);
       expect(api.headers["content-security-policy"]).toBe(policy);
+    },
+    T,
+  );
+
+  it(
+    "the viewer's origin and help link are in the deployment's recorded settings",
+    async () => {
+      const recorded = await store.read(
+        async (tx) =>
+          (
+            await tx.query<{ value: string }>(
+              "SELECT value FROM control_meta WHERE key = 'config_fingerprint'",
+            )
+          ).rows[0]?.value,
+      );
+      const items = (JSON.parse(recorded as string) as { items: Record<string, string> }).items;
+      const sha = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
+      expect(items["web"]).toBe(sha(["on", VIEWER]));
+      expect(items["web_help_url"]).toBe(sha("https://help.saveslot.example/viewer"));
+      expect(items["artifact_url"]).toBe(sha(null));
     },
     T,
   );
@@ -747,6 +821,7 @@ describe("the web viewer on, without its files", () => {
       await initWebTables(store);
       const cfg = config({ web: { origin: VIEWER } });
       await CursorKeys.createFile(cfg.handleKeyFile);
+      let opened = 0;
       // No directory, and a directory without the entry page.
       const empty = join(root, "empty-viewer");
       mkdirSync(empty, { recursive: true });
@@ -755,18 +830,23 @@ describe("the web viewer on, without its files", () => {
           startServer({
             config: cfg,
             version: "0.0.0-test",
-            openControl: async () => ({
-              read: store.read.bind(store),
-              write: store.write.bind(store),
-              close: async () => {},
-              onLost: () => {},
-            }),
+            openControl: async () => {
+              opened++;
+              return {
+                read: store.read.bind(store),
+                write: store.write.bind(store),
+                close: async () => {},
+                onLost: () => {},
+              };
+            },
             backend: tenants().backend as never,
             now: () => NOW,
             webFiles: missing,
           }),
         ).rejects.toMatchObject({ name: "WebFilesMissing", dir: missing });
       }
+      // Refused before the control database was opened: nothing of it read or written.
+      expect(opened).toBe(0);
     },
     T,
   );

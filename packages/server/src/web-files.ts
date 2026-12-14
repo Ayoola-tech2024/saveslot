@@ -54,8 +54,32 @@ const TYPES: Readonly<Record<string, string>> = {
   ".txt": "text/plain; charset=utf-8",
 };
 
-/** A file the build named with its content's hash (`assets/<name>-<hash>.<ext>`): never changes. */
-const HASHED = /^assets\/[^/]+-[A-Za-z0-9_-]{8,}\.[a-z0-9]+$/;
+/**
+ * The files the build named with their content's hash, which never change: those Vite's manifest
+ * (`.vite/manifest.json`) lists, paths relative to `root`. Read once, at start; none when there is
+ * no manifest or it is not of its form, so that nothing is cached for long by a guess at a name.
+ */
+export async function hashedFiles(root: string): Promise<ReadonlySet<string>> {
+  const out = new Set<string>();
+  let manifest: unknown;
+  try {
+    manifest = JSON.parse(await readFile(join(root, ".vite", "manifest.json"), "utf8"));
+  } catch {
+    return out;
+  }
+  if (manifest === null || typeof manifest !== "object") return out;
+  for (const chunk of Object.values(manifest as Record<string, unknown>)) {
+    if (chunk === null || typeof chunk !== "object") continue;
+    const c = chunk as { file?: unknown; css?: unknown; assets?: unknown };
+    for (const f of [
+      c.file,
+      ...(Array.isArray(c.css) ? c.css : []),
+      ...(Array.isArray(c.assets) ? c.assets : []),
+    ])
+      if (typeof f === "string" && f !== "index.html") out.add(f);
+  }
+  return out;
+}
 
 /** The path's segments, decoded once and checked; undefined for one that may not name a file. */
 function segments(path: string): string[] | undefined {
@@ -94,6 +118,8 @@ export async function serveWebFile(
   res: ServerResponse,
   root: string,
   path: string,
+  /** The hashed files (`hashedFiles`): cached for a year; every other file, `no-cache`. */
+  hashed: ReadonlySet<string>,
 ): Promise<number> {
   for (const [k, v] of Object.entries(VIEWER_HEADERS)) res.setHeader(k, v);
   if (req.method !== "GET" && req.method !== "HEAD") {
@@ -119,7 +145,7 @@ export async function serveWebFile(
   res.writeHead(200, {
     "content-type": type,
     "content-length": body.length,
-    "cache-control": HASHED.test(rel) ? "public, max-age=31536000, immutable" : "no-cache",
+    "cache-control": hashed.has(rel) ? "public, max-age=31536000, immutable" : "no-cache",
   });
   res.end(req.method === "HEAD" ? undefined : body);
   return 200;

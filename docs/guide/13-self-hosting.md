@@ -92,7 +92,7 @@ Server mode reads only environment variables; it does not read the `config.toml`
 
 **In a production deployment, do not put origins such as `http://localhost` in `SAVESLOT_ALLOWED_ORIGINS`.** If you do, any web page under development on the local machine can call the interface across origins (although a token is still required).
 
-**Turning on the web viewer.** The web viewer is served by the same processes, on a host of its own: with `SAVESLOT_WEB=on`, a request is told apart by the `Host` it names, `SAVESLOT_PUBLIC_URL`'s host for the service and `SAVESLOT_WEB_ORIGIN`'s for the viewer, and a request naming neither is answered 421 (`/health` and `/ready` answer whatever the host). To turn it on:
+**Turning on the web viewer.** This needs a saveslot release that carries the viewer's files; one that does not refuses to start with `SAVESLOT_WEB=on` (exit code 5, saying so). The web viewer is served by the same processes, on a host of its own: with `SAVESLOT_WEB=on`, a request is told apart by the `Host` it names, `SAVESLOT_PUBLIC_URL`'s host for the service and `SAVESLOT_WEB_ORIGIN`'s for the viewer, and a request naming neither is answered 421 (`/health` and `/ready` answer whatever the host). To turn it on:
 
 - Give the viewer a host name of its own, such as `view.saveslot.example.com` beside `saveslot.example.com`, with a DNS record pointing at the same load balancer or reverse proxy as the service's.
 - Cover it with a certificate: one of its own, or one whose names include it.

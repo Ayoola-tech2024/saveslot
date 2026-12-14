@@ -56,6 +56,7 @@ import {
   handleApi,
   handleMcp,
   handleOAuth,
+  hashedFiles,
   originGuard,
   PREFLIGHT_HEADERS,
   sendError,
@@ -556,6 +557,8 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       throw new WebFilesMissing(dir);
     }
   }
+  const webHashed: ReadonlySet<string> =
+    webRoot === undefined ? new Set() : await hashedFiles(webRoot);
   const openControl = o.openControl ?? ((at) => openControlDatabase(at.cell, at.database));
   // One object every part holds, over whichever connection is current (02-architecture §7
   // «控制面库断开»).
@@ -1184,6 +1187,17 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
               : hostIs(req.headers.host, config.publicUrl)
                 ? "service"
                 : "neither";
+        // Two `Host` headers: which one names the origin is not for this service to guess, nor a
+        // proxy in front of it to decide otherwise (RFC 9112 §3.2): refused, the viewer on.
+        if (
+          config.web !== undefined &&
+          !probe &&
+          req.rawHeaders.filter((h, i) => i % 2 === 0 && h.toLowerCase() === "host").length > 1
+        ) {
+          res.writeHead(400, { "content-length": 0 });
+          res.end();
+          return;
+        }
         if (side === "neither") {
           const text = "Misdirected Request\n";
           res.writeHead(421, {
@@ -1251,7 +1265,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
             res.end();
             return;
           }
-          await serveWebFile(req, res, webRoot, path);
+          await serveWebFile(req, res, webRoot, path, webHashed);
           return;
         }
         // `/web/…` on the service origin: not the viewer origin, so misdirected (02-sessions §5).
