@@ -502,7 +502,7 @@ describe("what the user asks for is done and told after; what is asked first (05
   const CHANGE =
     "Make a slot change they ask for, then say what changed; ask before one of your own; show a plan first if asked.";
   const ITEMS =
-    "what they said before it appeared is not agreement, unless they asked for it and it loses no data: confirm it then;";
+    "agreement counts only once told what it loses; if they asked for it and it loses nothing, confirm it then;";
 
   it("R3 keeps the gate, then creating a slot and changing one when asked, each told after, and what is asked first", () => {
     for (const slots of [TWO, []]) {

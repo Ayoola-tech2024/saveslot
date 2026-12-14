@@ -58,9 +58,21 @@ describe("schema drafts as text: what the samples do not show", () => {
     ];
     const lost = text({ tool: "slot_change", result: { ...pending, changes } });
     expect(lost).toContain(
-      "A change above loses data: tell the user in this reply what goes (a dropped table: which, and how many records it has; they no longer appear in current reads, and it cannot be made current again) and ask them; what they said before this draft is not agreement to it.",
+      "A change above loses data: the user agrees to it only after being told what goes (a dropped table: which, and how many records it has; they no longer appear in current reads, and it cannot be made current again).",
+    );
+    // Asked before submitting and agreed after being told exactly this: confirmed now, not asked
+    // twice (10-evals 5k); a yes before being told, or not to this, is not agreement.
+    expect(lost).toContain(
+      `If they already agreed after being told exactly this, confirm now: pending_resolve ${id} confirm.`,
+    );
+    expect(lost).toContain(
+      "Otherwise tell them in this reply and ask; a yes before they were told, or one that does not answer it, is not agreement.",
     );
     expect(lost).toContain(`Once they agree: pending_resolve ${id} confirm (or reject).`);
+    expect(lost).toContain(
+      "After it, say the records left current reads, not that they were deleted.",
+    );
+    expect(lost).not.toContain("what they said before this draft");
     expect(lost).not.toContain("If the user asked for these changes");
   });
 
