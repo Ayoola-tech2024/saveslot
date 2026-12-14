@@ -2593,13 +2593,14 @@ function migrationLines(x: unknown): Line[] {
 /**
  * What to do about a schema change that waits (05 §4.3, R3 of `instructions`): one the user asked
  * for that loses no data is confirmed by the caller, who tells them after; one that loses data
- * (`destructive`) is told to the user, with what goes, and confirmed once they agree, which is the
- * one time they are asked. A dropped table's records leave current reads; they are not deleted
- * (07-schema-evolution «Who confirms dropping a table»).
+ * (`destructive`) is confirmed once the user agrees after being told what goes (which table, how
+ * many records), whether that was before the draft was submitted or after: they are asked once.
+ * A yes before being told, or not to this, is not agreement. A dropped table's records leave
+ * current reads; they are not deleted (07-schema-evolution «Who confirms dropping a table»).
  */
-function schemaAsk(changes: unknown, id: unknown, before: Line): Line {
+function schemaAsk(changes: unknown, id: unknown): Line {
   return arr(changes).some((x) => obj(x)["destructive"] === true)
-    ? t`A change above loses data: tell the user in this reply what goes (a dropped table: which, and how many records it has; they no longer appear in current reads, and it cannot be made current again) and ask them; what they said before ${before} is not agreement to it. Once they agree: pending_resolve ${idOf(id)} confirm (or reject).`
+    ? t`A change above loses data: the user agrees to it only after being told what goes (a dropped table: which, and how many records it has; they no longer appear in current reads, and it cannot be made current again). If they already agreed after being told exactly this, confirm now: pending_resolve ${idOf(id)} confirm. Otherwise tell them in this reply and ask; a yes before they were told, or one that does not answer it, is not agreement. Once they agree: pending_resolve ${idOf(id)} confirm (or reject). After it, say the records left current reads, not that they were deleted.`
     : t`If the user asked for these changes, confirm it and tell them after: pending_resolve ${idOf(id)} confirm. Otherwise tell them the changes above in this reply and ask them; once they agree: confirm (or reject).`;
 }
 
@@ -2623,8 +2624,7 @@ function schemaChangeItem(r: R, now: Date): Line[] {
   ];
   if (open) {
     out.push(t`  Not in effect; the slot is unchanged.`);
-    if (arr(r["decisions"]).length > 0)
-      out.push(t`  ${schemaAsk(r["changes"], r["id"], t`this item appeared`)}`);
+    if (arr(r["decisions"]).length > 0) out.push(t`  ${schemaAsk(r["changes"], r["id"])}`);
     out.push(...choicesOf(r));
   }
   return [...out, ...remindersOf(r, now)];
@@ -2653,7 +2653,7 @@ function schemaChange(r: R, now: Date, out: Line[], omitted: readonly unknown[])
     out.push(t`Its whole schema now: slot_definition. Write with sv ${count(r["sv"])}.`);
   } else {
     out.push(
-      t`Not in effect; the slot stays as it is until the draft is confirmed. ${schemaAsk(r["changes"], obj(r["item"])["id"], t`this draft`)}`,
+      t`Not in effect; the slot stays as it is until the draft is confirmed. ${schemaAsk(r["changes"], obj(r["item"])["id"])}`,
     );
   }
   const shortened =

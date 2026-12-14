@@ -324,7 +324,7 @@ export const AGENT_RULES = {
           text: [
             ", and resolve it with ",
             ref("pending_resolve", "handle the items waiting for my decision"),
-            " as they decide; what they said before it appeared is not agreement, unless they asked for it and it loses no data: confirm it then; cancel a deletion only when they ask",
+            " as they decide; agreement counts only once told what it loses; if they asked for it and it loses nothing, confirm it then; cancel a deletion only when they ask",
           ],
           needs: "pending_resolve",
         },
@@ -350,7 +350,7 @@ export const AGENT_RULES = {
           text: [
             ", and ",
             ref("pending_resolve", "handle the items waiting for my decision"),
-            " only as I decide; what I said before it came up is not my decision, unless I asked for it and it loses no data: then confirm it; cancel a deletion only when I ask",
+            " only as I decide; my agreement counts only once you told me what it loses; if I asked for it and it loses nothing, confirm it then; cancel a deletion only when I ask",
           ],
           needs: "pending_resolve",
         },
