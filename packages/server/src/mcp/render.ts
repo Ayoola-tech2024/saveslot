@@ -511,6 +511,10 @@ const WARNINGS = textsBy<Warning["code"]>({
   rounded: () => t`rounded to the field's precision`,
   timezone_assumed: () => t`a moment without a zone was taken in the slot's time zone`,
   time_truncated: () => t`the time was cut to the table's granularity`,
+  local_time_shifted: () =>
+    t`a local time the clock skips (a change of time) was taken later by the skipped length`,
+  local_time_ambiguous: () =>
+    t`a local time the clock shows twice (a change of time) was taken as the earlier`,
   ver_fallback: () => t`no ver was given: the one you last read was used`,
   sv_fallback: () => t`no sv was given: the one you last read was used`,
   item_ver_fallback: () => t`no item_ver was given: the one you last read was used`,
@@ -606,6 +610,22 @@ function warningDetail(w: R): Part[] | undefined {
           : [];
     return t`${where}a moment without a time zone was taken in ${untrusted(String(w["timezone"] ?? ""))}`;
   }
+  // A local time its zone skips or shows twice (04-contract-types §1.3): the caller's
+  // text and what it was taken as, both inside the boundary.
+  if (c === "local_time_shifted" || c === "local_time_ambiguous") {
+    if (w["from"] === undefined || w["to"] === undefined) return undefined;
+    const where =
+      w["field"] !== undefined
+        ? t`${fieldOf(w["field"])}: `
+        : w["param"] !== undefined
+          ? t`${untrusted(String(w["param"]))}: `
+          : [];
+    const from = untrusted(String(w["from"]));
+    const to = untrusted(String(w["to"]));
+    return c === "local_time_shifted"
+      ? t`${where}${from} does not exist in its time zone (the clock skips it); taken as ${to}`
+      : t`${where}${from} occurs twice in its time zone (the clock goes back); the earlier was taken: ${to}`;
+  }
   if (c === "time_truncated") {
     return t`${untrusted(String(w["param"] ?? ""))}: the table records by day; ${timeOf(w["from"])} was taken as ${timeOf(w["to"])}`;
   }
@@ -677,13 +697,16 @@ function remindersOf(r: R, now: Date): Line[] {
   const groups = new Map<string, R[]>();
   for (const w of arr(r["warnings"]).map(obj)) {
     // A renamed warning is about one name: each name its own (two renames are not one note). A
-    // rewritten expression is about one expression: each its own line.
+    // rewritten expression is about one expression, and a local time a change of time moved or
+    // chose is about one value: each its own line.
     const about =
       w["code"] === "renamed"
         ? [w["table"] ?? null, w["from"] ?? null, w["to"] ?? null]
         : w["code"] === "sql_rewritten"
           ? [w["line"] ?? null, w["from"] ?? null, w["to"] ?? null]
-          : (w["field"] ?? null);
+          : w["code"] === "local_time_shifted" || w["code"] === "local_time_ambiguous"
+            ? [w["field"] ?? w["param"] ?? null, w["from"] ?? null, w["to"] ?? null]
+            : (w["field"] ?? null);
     const k = JSON.stringify([String(w["code"]), about]);
     groups.set(k, [...(groups.get(k) ?? []), w]);
   }

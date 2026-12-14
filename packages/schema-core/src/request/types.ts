@@ -247,6 +247,19 @@ export type WriteWarning =
       readonly param: string;
       readonly from: Instant;
       readonly to: DateStr;
+    }
+  | {
+      /**
+       * A local time without an offset that the zone's clock skips (`local_time_shifted`, taken
+       * later by the gap) or reads twice (`local_time_ambiguous`, the earlier taken): `from` as
+       * written, `to` as taken (a field's value as it reads back, a point's instant or day).
+       */
+      readonly code: "local_time_shifted" | "local_time_ambiguous";
+      readonly op: number;
+      readonly field?: string;
+      readonly param?: string;
+      readonly from: string;
+      readonly to: string;
     };
 
 export interface NormalizedWrite {

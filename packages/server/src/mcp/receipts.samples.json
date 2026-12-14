@@ -169,6 +169,78 @@
       ]
     }
   },
+  "write-local-time-shifted-ambiguous": {
+    "tool": "saveslot_write",
+    "result": {
+      "status": "saved",
+      "sv": 1,
+      "seq": 7,
+      "ops": [
+        {
+          "target": {
+            "table": "trips.visits",
+            "row": "r_YVNYS446YX7V1TVJ5XK5B4HPTH"
+          },
+          "intent": "insert",
+          "ver": "v7.0",
+          "fields": {
+            "at": {
+              "result": "applied",
+              "after": "2026-03-29T03:30:00+02:00[Europe/Paris]"
+            },
+            "place": {
+              "result": "applied",
+              "after": "museum"
+            }
+          }
+        },
+        {
+          "target": {
+            "table": "trips.visits",
+            "row": "r_7S69CZT2YQPPPQ8B4X1RARMPHW"
+          },
+          "intent": "insert",
+          "ver": "v7.0",
+          "fields": {
+            "at": {
+              "result": "applied",
+              "after": "2026-10-25T02:30:00+02:00[Europe/Paris]"
+            },
+            "place": {
+              "result": "applied",
+              "after": "station"
+            }
+          }
+        }
+      ],
+      "derived": [],
+      "derived_total": 0,
+      "pending": [],
+      "superseded": [],
+      "warnings": [
+        {
+          "code": "timezone_assumed",
+          "op": 0,
+          "field": "at",
+          "timezone": "Europe/Paris"
+        },
+        {
+          "code": "local_time_shifted",
+          "op": 0,
+          "field": "at",
+          "from": "2026-03-29T02:30:00",
+          "to": "2026-03-29T03:30:00+02:00[Europe/Paris]"
+        },
+        {
+          "code": "local_time_ambiguous",
+          "op": 1,
+          "field": "at",
+          "from": "2026-10-25T02:30:00[Europe/Paris]",
+          "to": "2026-10-25T02:30:00+02:00[Europe/Paris]"
+        }
+      ]
+    }
+  },
   "write-new-entity-existing-keys": {
     "tool": "saveslot_write",
     "result": {

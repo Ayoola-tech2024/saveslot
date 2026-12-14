@@ -137,6 +137,7 @@ The text of `premise_changed` says only which premise, which field, and how it c
 | `rounded` | Which field, to how many decimal places, the original value and the rounded value |
 | `timezone_assumed` | A moment came without a time zone, and which time zone it was recorded in |
 | `time_truncated` | The granularity the table records by, and which day was taken |
+| `local_time_shifted` / `local_time_ambiguous` | Which field or parameter, the local time the caller wrote, the value taken, and whether the clock skips it (taken later by the gap) or shows it twice (the earlier taken); values that differ are not merged |
 | `ver_fallback` / `sv_fallback` / `item_ver_fallback` | No version was given; which version was used and which read it came from (`rd_…`); when it came from a write receipt (`from_write`), the receipt of which write (#n) |
 | `renamed` | The old name and the new name |
 | `sql_rewritten` | Which line, the expression in the original text, and the form it was read as (with the computed moments and the time zone used); one line for each expression read as another form, not merged |

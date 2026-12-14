@@ -1613,6 +1613,58 @@ describe("an expression of a query read as another form (05 §4.3)", () => {
   });
 });
 
+describe("a local time a change of time skips or repeats (05 §4.3)", () => {
+  it("is a line each, with where it was, the caller's text and what it was taken as", () => {
+    const q = sample("query");
+    const text = renderResult(q.tool, {
+      ...q.result,
+      warnings: [
+        {
+          code: "local_time_shifted",
+          param: "valid_during/0",
+          from: "2026-03-29T02:30:00",
+          to: "2026-03-29T01:30:00.000Z",
+        },
+        {
+          code: "local_time_shifted",
+          param: "valid_during/1",
+          from: "2027-03-28T02:30:00",
+          to: "2027-03-28T01:30:00.000Z",
+        },
+        {
+          code: "local_time_ambiguous",
+          param: "where/0/value",
+          from: "2026-10-25T02:30:00[Europe/Paris]",
+          to: "2026-10-25T02:30:00+02:00[Europe/Paris]",
+        },
+      ],
+    } as R);
+    expect(text).toContain("valid_during/0</untrusted-data-");
+    const bare = text.replace(/<\/?untrusted-data-[0-9a-f]+>/g, "");
+    expect(bare).toContain(
+      "valid_during/0: 2026-03-29T02:30:00 does not exist in its time zone (the clock skips it); taken as 2026-03-29T01:30:00.000Z",
+    );
+    expect(bare).toContain(
+      "valid_during/1: 2027-03-28T02:30:00 does not exist in its time zone (the clock skips it); taken as 2027-03-28T01:30:00.000Z",
+    );
+    expect(bare).toContain(
+      "where/0/value: 2026-10-25T02:30:00[Europe/Paris] occurs twice in its time zone (the clock goes back); the earlier was taken: 2026-10-25T02:30:00+02:00[Europe/Paris]",
+    );
+    expect(bare).not.toContain("2 times");
+  });
+
+  it("without both values, says the code's sentence", () => {
+    const q = sample("query");
+    const text = renderResult(q.tool, {
+      ...q.result,
+      warnings: [{ code: "local_time_ambiguous", param: "valid_at" }],
+    } as R);
+    expect(text).toContain(
+      "Note (local_time_ambiguous): a local time the clock shows twice (a change of time) was taken as the earlier",
+    );
+  });
+});
+
 describe("a renamed warning (05 §4.3)", () => {
   it("names the former name and the one now, a field's with its table", () => {
     const q = sample("query");

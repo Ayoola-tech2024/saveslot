@@ -116,7 +116,7 @@ type Instant = string;          // RFC 3339，带偏移："2026-11-10T12:31:00+0
  * 收进（写入）：偏移与时区名都写了的，偏移必须等于该时区在这个墙上时间的确切偏移按同一规则舍到整分（回拨的那一小时
  * 有两个瞬间，先取确切偏移恰好等于所写偏移的那一个，没有再取舍到整分后相等的那一个），相等就按确切偏移取瞬间，否则与时区不一致、拒绝（"+00:00"、"-00:00"
  * 也按偏移比）；写的是 Z 加时区名的，Z 表示瞬间是 UTC、本地偏移未知（RFC 9557），取这个 UTC 瞬间、记这个时区，
- * 不比偏移；只写时区名的按该时区的墙上时间取瞬间；只写偏移的按偏移取瞬间，时区记为 slot 的。所以读出来的值原样
+ * 不比偏移；只写时区名的按该时区的墙上时间取瞬间（时钟向前跳过的本地时刻取晚一个跳过长度的瞬间，往回拨出现两次的取较早的那一个，即 RFC 9557 / Temporal 的 "compatible"；分别给 local_time_shifted、local_time_ambiguous）；只写偏移的按偏移取瞬间，时区记为 slot 的。所以读出来的值原样
  * 写回，得到同一个瞬间与时区。
  */
 type ZonedDateTime = string;
@@ -1940,6 +1940,8 @@ type Warning =
   | { code: "rounded"; op: number; field: FieldName; from: string; to: string; scale: number }          // 小数位数超过字段的 scale，已按 rounding 舍入
   | { code: "timezone_assumed"; op?: number; field?: FieldName; param?: string; timezone: string }   // 时刻没带时区，按 slot 时区
   | { code: "time_truncated"; op?: number; param: string; from: Instant; to: DateStr }               // 按日的表收到时刻，取了所在日
+  | { code: "local_time_shifted" | "local_time_ambiguous"; op?: number; field?: FieldName; param?: string; from: string; to: string }   // 不带偏移的本地时刻被时钟跳过（取晚一个跳过长度的）或出现两次（取较早的）；
+                                                                                                     // from 为调用方写的原文，to 为取到的值：字段值按读出时的写法，时间点为时刻，按日的表为日期
   | ({ code: "ver_fallback"; op: number; ver: Ver } & FallbackOrigin)
   | ({ code: "sv_fallback"; sv: Sv } & FallbackOrigin)
   | { code: "item_ver_fallback"; item_ver: ItemVer; read?: ReadId }

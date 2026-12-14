@@ -116,7 +116,7 @@ type Instant = string;          // RFC 3339, with an offset: "2026-11-10T12:31:0
  * When accepted (writes): if both the offset and the zone name are written, the offset must equal the exact offset of that zone at this wall-clock time rounded to a whole minute by the same rule (the hour that is set back
  * has two instants: first take the one whose exact offset equals the written offset exactly, and if there is none, take the one that is equal after rounding to a whole minute); if equal, the instant is taken by the exact offset, otherwise it is inconsistent with the zone and rejected ("+00:00" and "-00:00"
  * are also compared as offsets); if Z plus a zone name is written, Z means the instant is UTC and the local offset is unknown (RFC 9557), so this UTC instant is taken and this zone is recorded,
- * and the offset is not compared; if only a zone name is written, the instant is taken from the wall-clock time in that zone; if only an offset is written, the instant is taken by the offset and the zone is recorded as the slot's. So a value that is read and written back unchanged
+ * and the offset is not compared; if only a zone name is written, the instant is taken from the wall-clock time in that zone (a local time a forward transition skips is taken later by the length of the gap, one a backward transition repeats as the earlier, as RFC 9557 / Temporal's "compatible"; with local_time_shifted and local_time_ambiguous respectively); if only an offset is written, the instant is taken by the offset and the zone is recorded as the slot's. So a value that is read and written back unchanged
  * gives the same instant and zone.
  */
 type ZonedDateTime = string;
@@ -1936,6 +1936,8 @@ type Warning =
   | { code: "rounded"; op: number; field: FieldName; from: string; to: string; scale: number }          // more decimal places than the field's scale; rounded according to rounding
   | { code: "timezone_assumed"; op?: number; field?: FieldName; param?: string; timezone: string }   // the instant carried no time zone; the slot's time zone was used
   | { code: "time_truncated"; op?: number; param: string; from: Instant; to: DateStr }               // a table with day granularity received an instant; the day it falls on was taken
+  | { code: "local_time_shifted" | "local_time_ambiguous"; op?: number; field?: FieldName; param?: string; from: string; to: string }   // a local time without an offset that the clock skips (taken later by the gap) or shows twice (the earlier taken);
+                                                                                                     // from is the text as the caller wrote it, to the value taken: a field's value as it reads back, a time point's instant, or its day on a table with day granularity
   | ({ code: "ver_fallback"; op: number; ver: Ver } & FallbackOrigin)
   | ({ code: "sv_fallback"; sv: Sv } & FallbackOrigin)
   | { code: "item_ver_fallback"; item_ver: ItemVer; read?: ReadId }

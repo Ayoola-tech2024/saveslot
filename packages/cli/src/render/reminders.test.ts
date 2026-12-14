@@ -38,6 +38,19 @@ const WARNINGS: Record<Warning["code"], Warning> = {
     from: "2026-11-10T13:04:00.000Z",
     to: "2026-11-10",
   } as Warning,
+  local_time_shifted: {
+    code: "local_time_shifted",
+    op: 0,
+    field: "at",
+    from: "2026-03-29T02:30:00[Europe/Paris]",
+    to: "2026-03-29T03:30:00+02:00[Europe/Paris]",
+  } as Warning,
+  local_time_ambiguous: {
+    code: "local_time_ambiguous",
+    param: "valid_at",
+    from: "2026-10-25T02:30:00",
+    to: "2026-10-25T00:30:00.000Z",
+  } as Warning,
   ver_fallback: { code: "ver_fallback", op: 0, ver: VER, read: ID("rd") } as Warning,
   sv_fallback: { code: "sv_fallback", sv: 3, from_write: 41 } as Warning,
   item_ver_fallback: { code: "item_ver_fallback", item_ver: ID("iv") } as Warning,
@@ -131,6 +144,16 @@ describe("warnings and notices (06 §6.1)", () => {
       expect(l).not.toMatch(/\w+=/);
       expect(l).not.toContain("undefined");
     }
+  });
+
+  it("a local time a change of time moved or chose: where, as written, as taken", () => {
+    const text = (w: Warning) => render(warningsAndNotices({ warnings: [w] }), plain);
+    expect(text(WARNINGS.local_time_shifted)).toBe(
+      `${TEXTS.warning}: op 0: at: 2026-03-29T02:30:00[Europe/Paris] does not exist in its time zone (the clock skips it); taken as 2026-03-29T03:30:00+02:00[Europe/Paris]`,
+    );
+    expect(text(WARNINGS.local_time_ambiguous)).toBe(
+      `${TEXTS.warning}: valid_at: 2026-10-25T02:30:00 occurs twice in its time zone (the clock goes back); the earlier was taken: 2026-10-25T00:30:00.000Z`,
+    );
   });
 
   it("a notice ends with the CLI command that shows more", () => {

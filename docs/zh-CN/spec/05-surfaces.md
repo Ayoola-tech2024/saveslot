@@ -137,6 +137,7 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
 | `rounded` | 哪个字段、舍入到几位、原值与舍入后的值 |
 | `timezone_assumed` | 时刻没带时区，按哪个时区记的 |
 | `time_truncated` | 这张表按什么粒度记录，取了哪一天 |
+| `local_time_shifted` / `local_time_ambiguous` | 哪个字段或参数、调用方写的本地时刻、取到的值，以及它是时钟跳过的（取晚了跳过的长度）还是出现两次的（取了较早的）；值不同的不合并 |
 | `ver_fallback` / `sv_fallback` / `item_ver_fallback` | 没带版本，用了哪个版本、取自哪次读取（`rd_…`）；取自写入回执（`from_write`）时说是哪次写入（#n）的回执 |
 | `renamed` | 旧名与新名 |
 | `sql_rewritten` | 第几行、原文里的那个表达式、读成的写法（含算出的时刻与所用的时区）；每个改读的表达式各一行，不合并 |

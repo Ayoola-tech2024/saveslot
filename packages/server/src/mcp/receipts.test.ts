@@ -1,9 +1,10 @@
 // Write and resolve receipts as text (05-surfaces §6 `saveslot_write`, `saveslot_resolve`, §4.3),
 // against golden files. The receipts are what a running service gave back (receipts.samples.json,
 // taken from a real service): a rounded amount and a moment without a zone, a unit converted, a
-// new entity (a moment cut to the day; the keys the table had), a write partly a candidate, one
-// merged into an open item, an undo with a part changed since and one with the later writes, a
-// fallback ver and sv with an item refreshed, a resolution with a fallback item_ver, a
+// new entity (a moment cut to the day; the keys the table had), local times a change of time
+// skips and repeats, a write partly a candidate, one merged into an open item, an undo with a
+// part changed since and one with the later writes, a fallback ver and sv with an item
+// refreshed, a resolution with a fallback item_ver, a
 // take_previous with the writes it undid; on state tables, how each field's interval resolved (an
 // unchanged next change, a start taken as now, a correction's stretch, a stretch without a value
 // filled, ending or lasting); an applied part merged; evidence no op cites; a clock behind the log;

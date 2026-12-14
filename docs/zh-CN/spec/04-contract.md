@@ -72,7 +72,7 @@
   - **清空**：值写 `null` 是清空一个可选字段，它是一次有来源的贡献；必填字段不能清空，报 `validation_failed`（`required_missing`）。事件类表、无时间表上清空不能单独撑起一行（data-model「删除 · 重放规则」的「行 / 实体的存在」）：没有必填字段的表上，`insert` 没有给任何字段非空的值，报 `validation_failed`（`empty_row`，明细带 `op` 与 `table`），什么都不落账。只看这个 op 自己给的值，同一请求里后面的 op 补不上它。`update` / `correct` 把一行剩下的值都清空不拒绝：行靠早先非空的贡献仍然存在，各字段为空。状态类表上清空本身就算有值（data-model「时间 · 无值区间」），不适用这一条。
   - `quantity` 必须带 `unit`，缺了报 `validation_failed`（`unit_missing`）；单位取自固定的单位词表，不在词表里报 `unit_unknown`，量纲与字段不同（含货币不同）报 `unit_dimension`；同量纲的单位自动换算到字段声明的单位，`warnings` 给 `unit_converted`。
   - 值的 JSON 类型与字段声明的类型不符（如给 `integer` 字段一个对象或布尔）：`validation_failed`（`type_mismatch`）。`enum` 字段的值不在声明的取值里：`validation_failed`（`enum_value`，附 `allowed_values`）。
-  - `zoned_datetime` 缺时区时按 slot 时区，`warnings` 给 `timezone_assumed`。时区写成 `[UTC]` 或 `[区域/地点]`，且须是运行时认得的名字，与 slot 时区同一条规则（data-model「schema 文档格式」）；`PRC`、`EST`、`+08:00` 这类写法、与时区不符的偏移，报 `validation_failed`（`type_mismatch`）。时区名与运行时的规范名只差大小写时，规范化后的值用规范名的写法，原始值照调用方写的记（data-model「同值判据」）。
+  - `zoned_datetime` 缺时区时按 slot 时区，`warnings` 给 `timezone_assumed`。不带偏移的时刻（只写时区名，或什么都没写）按该时区的墙上时间取瞬间：时钟向前跳过的本地时刻取晚一个跳过长度的瞬间，`warnings` 给 `local_time_shifted`；时钟往回拨、出现两次的本地时刻取较早的那一个，`warnings` 给 `local_time_ambiguous`；两者都带 `from`（调用方写的原文）与 `to`（取到的值，按它读出时的写法）。写了偏移的两者都不给。时区写成 `[UTC]` 或 `[区域/地点]`，且须是运行时认得的名字，与 slot 时区同一条规则（data-model「schema 文档格式」）；`PRC`、`EST`、`+08:00` 这类写法、与时区不符的偏移，报 `validation_failed`（`type_mismatch`）。时区名与运行时的规范名只差大小写时，规范化后的值用规范名的写法，原始值照调用方写的记（data-model「同值判据」）。
   - **日期与时刻的范围**：时刻换算到 UTC 之后、按日的表取它在 slot 时区的那一天之后，都须落在 0001-01-01 至 9999-12-31。字段值越界报 `validation_failed`（`out_of_range`），区间参数与 `stated_at` 越界报 `invalid_argument`（`malformed`）。偏移按 RFC 3339：小时 00–23、分钟 00–59，否则是写法不对（字段值 `type_mismatch`，区间参数 `malformed`）。时刻至多到毫秒，更细的位数须全是 0，否则同样是写法不对。
   - `ref` 写被引用行的 `row` / `entity`，或同一请求里新插入行的临时名 `"@p1"`。
   - `text` 须是良构的 Unicode（不含孤立代理项），不得含 NUL（U+0000：PostgreSQL 的 `text` 存不了），否则报 `validation_failed`（`type_mismatch`）；8 KB 的上限对调用方的原文与 NFC 之后的结果都判，超出报 `out_of_range`。返回时是不可信文本（第 8 节）。
@@ -137,7 +137,7 @@
 | `as_of` | 记录时间：saveslot 当时知道什么 | **只在 `history`** |
 
 - **区间一律左闭右开。** 结果里的区间在按日的表上同时给 `valid_to_inclusive`（区间里的最后一天）；一直延续的区间 `valid_to` 为 `null`。
-- **日期与时刻的换算**：按日的表收到时刻，按 slot 时区取所在日，`warnings` 给 `time_truncated`；按时刻的表收到日期，读写都报 `invalid_argument`（`granularity`），`example` 给出那一天在 slot 时区下的起止时刻。
+- **日期与时刻的换算**：按日的表收到时刻，按 slot 时区取所在日，`warnings` 给 `time_truncated`；按时刻的表收到日期，读写都报 `invalid_argument`（`granularity`），`example` 给出那一天在 slot 时区下的起止时刻。不带偏移的时间点落在时钟跳过或重复的本地时刻时，按时刻的表同样给 `local_time_shifted` / `local_time_ambiguous`（`to` 为取到的时刻）；按日的表只留日期，只有跳过使所在日变了时才给 `local_time_shifted`（`to` 为取到的日期）。
 - **状态类表**：
   - 默认读取返回每个实体当前生效的那一段，带它的 `valid_from` / `valid_to`；当前没有值的实体不出现。"当前"取求值时刻 `at`（不传取入口时刻）：按日的表上是它在 slot 时区下的那一天，按时刻的表上就是这一刻。
   - `valid_at`：返回那一刻生效的段。
@@ -452,7 +452,7 @@
 - **逐行读**：返回的 `ver` 可用于写入，也作兜底。读取自动记入 read_log（data-model「读取记录」）。
 - `where` 的运算符对各类型的适用范围见 types 4.3；用在不适用的类型上报 `invalid_argument`（`operator_type`）。`quantity` 的比较值带单位，同量纲换算后比较。
   - **比较值按写入的同一套规则读**（第 1 节「值的编码」），不合格的报 `invalid_argument`（`malformed`，`param` 指到那个值）。`text` 的比较值先做 NFC 再比，`contains` 同样。`decimal`、`integer`、`quantity` 按精确值比较，不按字段的精度舍入（舍入会让比较值越过已存的值）。
-  - `zoned_datetime` 按时刻比较。拿日期去比报 `invalid_argument`（`malformed`），`example` 给出时刻的写法；按日比较要用内部日期列，留待它实现。这是有意与同值判据（时刻与时区都相同）不同：排序类运算符只能按时刻比，`=` 若与 `<=` 加 `>=` 不一致会更糟。比较值没带偏移与时区时按 slot 时区读，`warnings` 给 `timezone_assumed`。
+  - `zoned_datetime` 按时刻比较。拿日期去比报 `invalid_argument`（`malformed`），`example` 给出时刻的写法；按日比较要用内部日期列，留待它实现。这是有意与同值判据（时刻与时区都相同）不同：排序类运算符只能按时刻比，`=` 若与 `<=` 加 `>=` 不一致会更糟。比较值没带偏移与时区时按 slot 时区读，`warnings` 给 `timezone_assumed`。比较值落在时钟跳过或重复的本地时刻时，同样给 `local_time_shifted` / `local_time_ambiguous`，`param` 指向那个比较值。
   - 报错里回显调用方写的名字（`name`、`param` 里的各段）各截到 200 个字符。
   - `!=` 的结果含该字段为空的行（空与任何值都不相等）；`<`、`<=`、`>`、`>=` 不含空。
 - 默认只返回未撤销的行；`include_revoked: true` 时已撤销的行带 `marks.revoked`。状态类表上撤销是无值区间，没有"已撤销的行"，`include_revoked` 不多给任何东西。

@@ -445,6 +445,10 @@ function bizPoint(v: unknown, at: string, c: PointCtx): DateStr | Instant {
     if (!validDate(day)) return invalid("malformed", at);
     if (p.assumed)
       c.warnings.push({ code: "timezone_assumed", op: c.op, param: at, timezone: c.zone });
+    // On a day table only the day is kept: a repeated time is on the day written, and a skipped
+    // one is said only when the shift moves it to another day.
+    if (p.local === "gap" && day !== v.slice(0, 10))
+      c.warnings.push({ code: "local_time_shifted", op: c.op, param: at, from: v, to: day });
     c.warnings.push({
       code: "time_truncated",
       op: c.op,
@@ -467,7 +471,17 @@ function bizPoint(v: unknown, at: string, c: PointCtx): DateStr | Instant {
   if (!p.ok) return invalid("malformed", at);
   if (p.assumed)
     c.warnings.push({ code: "timezone_assumed", op: c.op, param: at, timezone: c.zone });
-  return instantText(p.epochMs);
+  const instant = instantText(p.epochMs);
+  if (p.local !== "exact") {
+    c.warnings.push({
+      code: p.local === "gap" ? "local_time_shifted" : "local_time_ambiguous",
+      op: c.op,
+      param: at,
+      from: v,
+      to: instant,
+    });
+  }
+  return instant;
 }
 
 // --- request key (04-contract §14) ----------------------------------------------------------------
