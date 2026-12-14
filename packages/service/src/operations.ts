@@ -551,6 +551,11 @@ export async function runOperation(o: {
    */
   readonly onEffect?: (effect: CallEffect) => void;
   /**
+   * The caller is the web viewer's session (13-web-viewer/02-sessions §1): the user principal, its
+   * Artifact writes kept to the display part (04-contract §18 `queries_need_agent`).
+   */
+  readonly web?: true;
+  /**
    * What a surface gives an operation besides its parameters, which no caller can set: for
    * `artifact.create` and `artifact.update`, the Spec's text as the request's body held it, stored
    * as it is (01-spec-format §1); for `artifact.get`, the Artifact's parameters of its query string
@@ -634,6 +639,7 @@ export async function runOperation(o: {
             cursors: o.cursors,
             params,
             warn: o.warn,
+            ...(o.web === true ? { web: true as const } : {}),
             ...(o.operation === "artifact.get" && o.extras?.queryParams !== undefined
               ? { queryParams: o.extras.queryParams }
               : {}),

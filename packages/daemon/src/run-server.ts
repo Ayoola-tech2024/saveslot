@@ -56,6 +56,7 @@ import {
   originGuard,
   PREFLIGHT_HEADERS,
   sendError,
+  WEB_LOGIN_PATH,
 } from "@fluxvita/saveslot-server";
 import {
   APP_SCHEMA,
@@ -85,12 +86,15 @@ import {
   normalizeAddress,
   type OAuthDeps,
   type OAuthStore,
+  type Operation,
   openControlPlane,
   openOAuthStore,
+  openWebSessions,
   REQUEST_ID_HEADER,
   REQUESTS_CLEANUP_MS,
   ResidueRunner,
   raiseServerGeneration,
+  refuseUnknownFormats,
   rememberRequestId,
   requestIdOf,
   requestSource,
@@ -109,6 +113,8 @@ import {
   tableFormats,
   trustedProxies,
   upgradeTables,
+  WEB_CSRF_PURPOSE,
+  type WebSessions,
 } from "@fluxvita/saveslot-service";
 import {
   type ControlDatabase,
@@ -193,6 +199,21 @@ export class ServerStartRefused extends Error {
     );
     this.set = set;
     this.reason = reason;
+  }
+}
+
+/**
+ * The control database has a group of tables this version does not know (02-architecture §8): the
+ * group, and the version that added it when the group recorded one.
+ */
+export class UnknownTableGroup extends Error {
+  override readonly name = "UnknownTableGroup";
+  readonly group: string;
+  readonly since: string | undefined;
+  constructor(group: string, since: string | undefined) {
+    super(`the control database has the ${group} tables, which this version does not know`);
+    this.group = group;
+    this.since = since;
   }
 }
 
@@ -342,6 +363,8 @@ export interface RunServerOptions {
     readonly reconnectMs?: number;
     /** How long a start waits for the server lock (SHARED_WAIT_MS otherwise). */
     readonly sharedWaitMs?: number;
+    /** The operations a web session may call (`WEB_OPERATIONS` otherwise). */
+    readonly webOperations?: ReadonlySet<Operation>;
   };
   /** Tests only: the client documents' fetcher (the network's otherwise). */
   readonly fetchClient?: OAuthDeps["fetchClient"];
@@ -637,6 +660,17 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     // alone, before anything is upgraded or recorded, so that a process whose connection broke
     // meanwhile gives up even if this start fails after changing something; read when it is had
     // shared. Kept, to be compared once connected again after a break.
+    // A group or a format this version does not know: refused before anything is written, the
+    // generation included (02-architecture §8 "nothing changed").
+    const formats = tableFormats(o.testing?.tableFormats);
+    try {
+      await refuseUnknownFormats(db, inOrder(formats));
+    } catch (e) {
+      if (!(e instanceof TableFormatError)) throw e;
+      throw e.code === "unknown_table_group"
+        ? new UnknownTableGroup(e.group ?? "", e.since)
+        : new ServerStartRefused(e.tables, "format");
+    }
     if (alone) generation = await raiseServerGeneration(db);
     // The lock lives on this connection: a host that crashes or loses the network is found gone,
     // and its shared hold released, within about a minute rather than the default two hours, so
@@ -659,7 +693,6 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     // Every group of the control database's tables made, upgraded only alone, each step in the
     // server's log (02-architecture §8; 06-cli §4.1 `server start`); then every group checked
     // before any is opened: an older one with others running refuses the start, nothing changed.
-    const formats = tableFormats(o.testing?.tableFormats);
     try {
       if (alone) {
         await upgradeTables(db, inOrder(formats), {
@@ -677,6 +710,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         });
         throw new ControlUpgradeFailed(e.tables, e.step ?? "", e.sqlState);
       }
+      if (e.code === "unknown_table_group") throw new UnknownTableGroup(e.group ?? "", e.since);
       // Older, and other processes run: upgraded only with every process stopped.
       if (e.code.endsWith("_format_old")) throw new ControlUpgradeNeedsAlone(e.tables);
       throw new ServerStartRefused(e.tables, "format");
@@ -693,6 +727,15 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         throw e;
       },
     );
+    // The web viewer's sessions, when it is turned on: its tables made by `server init`.
+    const web: WebSessions | undefined =
+      config.web === undefined
+        ? undefined
+        : await openWebSessions(db, { format: formats.web }).catch((e: unknown) => {
+            if ((e as { code?: unknown }).code === "web_not_initialized")
+              throw new ServerStartRefused("web", "not_initialized");
+            throw e;
+          });
     // A tenant's storage format upgraded when it is first opened (02-architecture §8): logged.
     const cellStorage = o.backend ?? cellBackend(config, warn, o.testing?.formatUpgrade);
     // The residue clean-up's grants on the cell's instance, checked once at start on its
@@ -930,7 +973,24 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         warn,
         ...(linked !== undefined ? { linked } : {}),
         ...(config.appRole !== undefined ? { appRole: config.appRole } : {}),
+        ...(web !== undefined ? { web } : {}),
       }),
+      ...(web !== undefined && config.web !== undefined
+        ? {
+            // The web viewer's `/web/…` (13-web-viewer/02-sessions §3): the session's cookie and
+            // CSRF token, the login entry on this service's origin.
+            web: {
+              origin: config.web.origin,
+              login: `${config.publicUrl}${WEB_LOGIN_PATH}`,
+              sessions: web,
+              identity,
+              csrf: cursors.derive(WEB_CSRF_PURPOSE),
+              ...(o.testing?.webOperations !== undefined
+                ? { operations: o.testing.webOperations }
+                : {}),
+            },
+          }
+        : {}),
       resourceMetadata: `${config.publicUrl}/.well-known/oauth-protected-resource`,
       ...(callRecords !== undefined ? { callRecords } : {}),
       ...(config.rateLimit !== undefined
@@ -1118,6 +1178,9 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           warn,
           ...(config.setupUrl !== undefined ? { setupUrl: config.setupUrl } : {}),
           ...(knownApps !== undefined ? { knownApps } : {}),
+          ...(web !== undefined && config.web !== undefined
+            ? { web: { origin: config.web.origin, sessions: web } }
+            : {}),
         };
         if (await handleOAuth(req, res, oauthCtx)) return;
         if (path.startsWith("/v1/") || path === "/mcp") {

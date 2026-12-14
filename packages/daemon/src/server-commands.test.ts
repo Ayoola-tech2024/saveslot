@@ -10,6 +10,7 @@ import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
 import {
   ACCOUNTS_FORMAT,
+  CONTROL_FORMAT,
   initWebTables,
   OAUTH_FORMAT,
   serverGeneration,
@@ -207,9 +208,9 @@ describe("saveslot server web revoke-all", () => {
         tx.exec(`INSERT INTO web_codes (code_hash, user_id, login, code_challenge, expires_at)
             VALUES ('c1', '${user}', 'l1', 'x', '2099-01-01T00:00:00.000Z');
           INSERT INTO web_sessions
-              (token_hash, user_id, login, code_hash, established_at, expires_at)
-            VALUES ('t1', '${user}', 'l1', 'c0', '2026-01-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z'),
-              ('t2', '${user}', 'l2', 'c2', '2026-01-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z');`),
+              (token_hash, user_id, login, name, code_hash, established_at, expires_at)
+            VALUES ('t1', '${user}', 'l1', 'robin', 'c0', '2026-01-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z'),
+              ('t2', '${user}', 'l2', 'robin', 'c2', '2026-01-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z');`),
       );
       const r = await server(["web", "revoke-all"], { env: env(keyFile), openControl: db.open });
       expect(r).toMatchObject({ code: 0, err: "", out: `${TEXTS.server.webRevoked(2, 1)}\n` });
@@ -255,6 +256,40 @@ describe("saveslot server web revoke-all", () => {
         openControl: db.open,
       });
       expect(unknown).toMatchObject({ code: 5, out: "" });
+    },
+    T,
+  );
+});
+
+// The web viewer's tables: made by `server init` only with the viewer turned on (06-cli §4.1;
+// 13-web-viewer/02-sessions §4); `server start` with it on and none made: 5, init first.
+describe("saveslot server: the web viewer's tables", () => {
+  const WEB = { origin: "https://view.saveslot.example.com" };
+  it(
+    "init makes them only with the viewer on, and records its format and version; start with it on and none made: 5",
+    async () => {
+      const db = await controlDb();
+      const keyFile = join(keyDir(), "handle-key");
+      expect((await server(["init"], { env: env(keyFile), openControl: db.open })).code).toBe(0);
+      expect(await tables(db.store)).not.toContain("web_sessions");
+      const start = await server(["start"], { env: env(keyFile), openControl: db.open, web: WEB });
+      expect(start.code).toBe(5);
+      expect(start.err).toContain(TEXTS.server.startRefused("web", "not_initialized"));
+      const on = await server(["init"], { env: env(keyFile), openControl: db.open, web: WEB });
+      expect(on).toMatchObject({ code: 0, err: "" });
+      expect(await tables(db.store)).toEqual(expect.arrayContaining(["web_codes", "web_sessions"]));
+      const meta = await db.store.read(
+        async (tx) =>
+          (
+            await tx.query<{ key: string; value: string }>(
+              "SELECT key, value FROM control_meta WHERE key LIKE 'web\\_%' ESCAPE '\\' ORDER BY key",
+            )
+          ).rows,
+      );
+      expect(meta).toEqual([
+        { key: "web_format", value: "1" },
+        { key: "web_since", value: "0.5.0" },
+      ]);
     },
     T,
   );
@@ -352,7 +387,7 @@ describe("saveslot server init: the server generation", () => {
   );
 
   it(
-    "is raised by an init that then refuses a group of a format it does not know (5)",
+    "is not raised by an init that refuses a group of a format it does not know (5): refused before anything is written",
     async () => {
       const db = await controlDb();
       const keyFile = join(keyDir(), "handle-key");
@@ -361,8 +396,9 @@ describe("saveslot server init: the server generation", () => {
       await db.store.write((tx) =>
         tx.query("UPDATE control_meta SET value = '9' WHERE key = 'accounts_format'"),
       );
+      const before = await serverGeneration(db.store);
       expect((await server(["init"], io)).code).toBe(5);
-      expect(await serverGeneration(db.store)).toBe(1n);
+      expect(await serverGeneration(db.store)).toBe(before);
     },
     T,
   );
@@ -498,6 +534,57 @@ describe("saveslot server: the control database's groups of tables, an older or 
         expect(await meta(db.store, "accounts_format")).toBe(String(ACCOUNTS_FORMAT));
       }
       // Of this version's format, the same command goes on.
+      expect((await server(["user", "list"], io)).code).toBe(0);
+    },
+    T,
+  );
+
+  it(
+    "a group of tables this saveslot does not know (a later version's): every command that opens the control database is 5, naming it and the version, nothing changed",
+    async () => {
+      const db = await controlDb();
+      const keyFile = join(keyDir(), "handle-key");
+      const io = { env: env(keyFile), openControl: db.open };
+      expect((await server(["init"], io)).code).toBe(0);
+      const later = (since?: string) =>
+        db.store.write(async (tx) => {
+          await tx.query("DELETE FROM control_meta WHERE key LIKE 'sharing\\_%' ESCAPE '\\'");
+          await tx.query("INSERT INTO control_meta (key, value) VALUES ('sharing_format', '1')");
+          if (since !== undefined) {
+            await tx.query("INSERT INTO control_meta (key, value) VALUES ('sharing_since', $1)", [
+              since,
+            ]);
+          }
+        });
+      await later("0.6.0");
+      const before = await tables(db.store);
+      const generation = await serverGeneration(db.store);
+      for (const argv of [
+        ["start"],
+        ["init"],
+        ["restore", "--tenant", "tn_99999999999999999999999999"],
+        ["user", "list"],
+        ["web", "revoke-all"],
+      ]) {
+        const r = await server(argv, io);
+        expect(r.code, argv.join(" ")).toBe(5);
+        expect(r.err, argv.join(" ")).toContain(TEXTS.server.unknownTableGroup("sharing", "0.6.0"));
+        expect(r.err).toContain("saveslot 0.6.0 or later");
+      }
+      expect(await tables(db.store)).toEqual(before);
+      expect(await meta(db.store, "format")).toBe(String(CONTROL_FORMAT));
+      // Refused before anything is written: not even the server generation is raised.
+      expect(await serverGeneration(db.store)).toBe(generation);
+      // A group that recorded no version: said to be a later saveslot's.
+      await later();
+      const r = await server(["user", "list"], io);
+      expect(r.code).toBe(5);
+      expect(r.err).toContain(TEXTS.server.unknownTableGroup("sharing", undefined));
+      expect(r.err).not.toContain("or later)");
+      // Gone, the commands go on.
+      await db.store.write((tx) =>
+        tx.query("DELETE FROM control_meta WHERE key LIKE 'sharing\\_%' ESCAPE '\\'"),
+      );
       expect((await server(["user", "list"], io)).code).toBe(0);
     },
     T,
