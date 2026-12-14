@@ -94,6 +94,7 @@ import {
   WHOLE,
   writeHistory,
 } from "./testing/delete-log.fixture.ts";
+import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore, snapshot } from "./testing/reusable-store.fixture.ts";
 import { seenAsVersions } from "./testing/version.fixture.ts";
 
@@ -332,13 +333,17 @@ async function listedOf(
 
 let main: ReusableStore;
 let scratch: ReusableStore;
+/** A second empty storage, for an import's log replayed from empty (`replaysAsLive`). */
+let spare: ReusableStore;
 beforeAll(async () => {
   main = await openReusable("saveslot-delete-log-prop-");
   scratch = await openReusable("saveslot-delete-log-prop-scratch-");
+  spare = await openReusable("saveslot-delete-log-prop-spare-");
 }, 120_000);
 afterAll(async () => {
   await main?.close();
   await scratch?.close();
+  await spare?.close();
 }, 120_000);
 
 const both = [
@@ -1198,6 +1203,10 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     cancelled: 0,
     /** Samples where a deletion was carried out with another still pending, then checked. */
     executedWithPending: 0,
+    /** Samples whose first deletion was carried out and the log compared after it (`replaysAsLive`). */
+    replayedAsLive: 0,
+    /** Of those, with another deletion still pending at the export. */
+    replayedWithPending: 0,
     /** Days of `changes` entries checked against `as_of` (state table). */
     daysChecked: 0,
     /** Ends of `changes` entries left out (from removed content), among those checked. */
@@ -1409,6 +1418,11 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     picks: readonly number[],
     mask = 0,
     stale: readonly StaleWrite[] = [],
+    /**
+     * The first deletion carried out at the end on either table, with any number of deletions (the
+     * property); else on a state table with two or more only, as the fixed samples were built on.
+     */
+    carryOutAny = false,
   ): Promise<StaleSent[]> => {
     const sent: StaleSent[] = [];
     seen.samples++;
@@ -1585,9 +1599,12 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         await compare(store, entries, model, done, confirmed);
         if (isState) await changesDaysInAsOf(store, seen);
       }
-      // A deletion carried out while another is still pending: the days both reads give are
-      // checked again (03-deletion «版本表»; the entries at the erased stretch's ends included).
-      if (isState && done.length >= 2) {
+      // The first deletion carried out, on either table: the log replayed from empty and exported
+      // then imported gives the same tables (02-architecture K12), the other deletions still
+      // pending (their blocks held as placeholders). On a state table with another pending, the
+      // days both reads give are checked again (03-deletion «版本表»; the entries at the erased
+      // stretch's ends included).
+      if (carryOutAny ? done.length >= 1 : isState && done.length >= 2) {
         const first = done[0] as { id: string; seq: number };
         let executed = true;
         try {
@@ -1603,8 +1620,13 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           executed = false;
         }
         if (executed) {
-          seen.executedWithPending++;
-          await changesDaysInAsOf(store, seen);
+          if (isState && done.length >= 2) {
+            seen.executedWithPending++;
+            await changesDaysInAsOf(store, seen);
+          }
+          seen.replayedAsLive++;
+          if (done.length >= 2) seen.replayedWithPending++;
+          await replaysAsLive(store, scratch, spare, { exportedAt: NOW_DELETE });
         }
       }
     } finally {
@@ -2736,7 +2758,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           // Which ops' intervals cite a source of their own, apart from their values'.
           fc.nat(),
           async ({ ops, decisions }, picks, mask) => {
-            await checkSample(ops, decisions, picks, mask);
+            await checkSample(ops, decisions, picks, mask, [], true);
           },
         ),
         {
@@ -2757,6 +2779,13 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       compared: true,
       counts,
     });
+    // The comparison after a deletion carried out, on both tables: at the default 60 runs, 29 to 47
+    // samples on five seeds, 7 to 18 of them with another deletion pending at the export.
+    expect({
+      replayed: seen.replayedAsLive >= Math.ceil(RUNS / 4),
+      withPending: RUNS < 60 || seen.replayedWithPending >= Math.ceil(RUNS / 20),
+      counts,
+    }).toEqual({ replayed: true, withPending: true, counts });
     // An interval's own source deleted, a revoke's among them (state tables have intervals): at the
     // default 60 runs about a third of the deletions, eight a revoke's.
     if (isState && RUNS >= 60)
