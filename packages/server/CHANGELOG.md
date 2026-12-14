@@ -1,5 +1,20 @@
 # @fluxvita/saveslot-server
 
+## 0.4.3
+
+### Patch Changes
+
+- @fluxvita/saveslot-service@0.4.3
+  - @fluxvita/saveslot-contract@0.4.3
+
+## 0.4.2
+
+### Patch Changes
+
+- Updated dependencies [bd2bbaa]
+  - @fluxvita/saveslot-service@0.4.2
+  - @fluxvita/saveslot-contract@0.4.2
+
 ## 0.4.1
 
 ### Patch Changes

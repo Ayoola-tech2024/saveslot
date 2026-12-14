@@ -1,5 +1,22 @@
 # @fluxvita/saveslot-kernel
 
+## 0.4.3
+
+### Patch Changes
+
+- 9e1239f: `query` on a table of no time type reads only its page. Before, every page selected every row of the table, built the shown rows and their sort keys for all of them, and only then cut the page, so a table of a few thousand large rows cost the whole table on each call. The default order's first key, a row's `ver`, is the business table's `last_ver` column (kept by every change to the row since storage format 6), so the first page and the later ones are now read in SQL, a page and one more, with the total counted apart. The rows, their order, `total` and `next_cursor` are as before, and a cursor from an earlier version goes on.
+- @fluxvita/saveslot-contract-core@0.4.3
+  - @fluxvita/saveslot-schema-core@0.4.3
+
+## 0.4.2
+
+### Patch Changes
+
+- 8c54995: A write that joins an open conflict item after a privacy deletion removed one of the item's candidates gets a new candidate index. It took the next index past the candidates whose blocks it could read: with the removed candidate's blocks pending deletion or cleared, that was an index the item already used. The candidate that held the index was then no longer offered, in `pending` or to `resolve`, once the deletion had run. The index is now one past the highest the item's events gave (09-event-format §5.8: the index is the candidate number, and a candidate a deletion removed keeps its index).
+- 2220c25: `reads.list` reads only the page it returns. Before, every call read the whole read audit (every read record and every row of each) into memory and grouped it in quadratic time, so on a tenant with a large audit one call took several seconds and hundreds of megabytes and held the tenant's other requests behind it. The filters, the order and the page now run in SQL; only the page's reads are read, with the first 50 rows of each and the count of the rest. The reads, their order, `total` and `next_cursor` are as before, and a cursor from an earlier version goes on.
+- @fluxvita/saveslot-contract-core@0.4.2
+  - @fluxvita/saveslot-schema-core@0.4.2
+
 ## 0.4.1
 
 ### Patch Changes
