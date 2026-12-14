@@ -102,6 +102,41 @@ export type ClientOptions = Destination & {
   ) => Promise<{ readonly token: string; readonly server: string | undefined }>;
 };
 
+/** Sends after the first a request refused for now (`rate_limited`, `unavailable`) may take. */
+const RETRIES = 3;
+/** A longer `retry_after` (seconds) is not waited out here: the refusal goes to the caller at once. */
+const MAX_RETRY_AFTER_S = 30;
+/** The waits before each send again of a `rate_limited` without a `retry_after`. */
+const BACKOFF_MS = [250, 500, 1000] as const;
+/** At most this many requests refused for a name are remembered (the oldest forgotten first). */
+const MAX_REFUSED = 256;
+
+/**
+ * How long to wait before sending again a request refused with `e`, or undefined when it is not
+ * sent again. Only a refusal for now is: `rate_limited`, and `unavailable` when it is retryable,
+ * which it says by carrying `retry_after` (04-contract §16; the `Retry-After` header holds the same
+ * seconds, 05-surfaces §14). It is sent again after those seconds; a `rate_limited` without them
+ * after a short backoff. A wait longer than `MAX_RETRY_AFTER_S` is the caller's to decide.
+ */
+function retryDelay(e: unknown, attempt: number): number | undefined {
+  if (!(e instanceof ContractCallError) || attempt >= RETRIES) return undefined;
+  if (e.code !== "rate_limited" && e.code !== "unavailable") return undefined;
+  const after = e.body["retry_after"];
+  if (typeof after === "number" && Number.isFinite(after) && after >= 0) {
+    return after > MAX_RETRY_AFTER_S ? undefined : after * 1000;
+  }
+  return e.code === "rate_limited" ? BACKOFF_MS[attempt] : undefined;
+}
+
+/** A refusal for a name the schema does not have: the same request gets it again until the schema changes. */
+function refusedForName(e: unknown): e is ContractCallError {
+  return (
+    e instanceof ContractCallError && (e.code === "unknown_table" || e.code === "unknown_field")
+  );
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 type Query = Map<string, string>;
 type Obj = Record<string, unknown>;
 
@@ -223,7 +258,54 @@ export function createClient(o: ClientOptions): Client {
       ...(o.timeoutMs !== undefined ? { timeoutMs: o.timeoutMs } : {}),
       ...r,
     });
+  // Requests refused for a name, by what they send: not sent again unchanged (the answer would be
+  // the same) until this client changes a schema (a draft, or a resolution, which may confirm one).
+  const refused = new Map<string, ContractCallError>();
+  // Undefined for a body that is no JSON: the transport refuses it, with its own error.
+  const sameAs = (
+    r: Pick<RequestOptions, "method" | "path" | "query" | "body" | "task" | "idempotencyKey">,
+  ): string | undefined => {
+    try {
+      return JSON.stringify([r.method, r.path, [...(r.query ?? new Map())], r.body ?? null]);
+    } catch {
+      return undefined;
+    }
+  };
   const send = async (
+    r: Pick<RequestOptions, "method" | "path" | "query" | "body" | "task" | "idempotencyKey">,
+  ) => {
+    const key = sameAs(r);
+    const before = key === undefined ? undefined : refused.get(key);
+    if (before !== undefined) throw before;
+    try {
+      const answer = await paced(r);
+      if (r.method === "POST" && (r.path === "/v1/drafts" || r.path.startsWith("/v1/pending/")))
+        refused.clear();
+      return answer;
+    } catch (e) {
+      if (key !== undefined && refusedForName(e)) {
+        if (refused.size >= MAX_REFUSED) refused.delete(refused.keys().next().value as string);
+        refused.set(key, e);
+      }
+      throw e;
+    }
+  };
+  // A request refused for now is sent again after the wait the service asked for (`retryDelay`):
+  // the refusal says nothing was done, so a write is safe to send again too.
+  const paced = async (
+    r: Pick<RequestOptions, "method" | "path" | "query" | "body" | "task" | "idempotencyKey">,
+  ) => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await renewed(r);
+      } catch (e) {
+        const wait = retryDelay(e, attempt);
+        if (wait === undefined) throw e;
+        await sleep(wait);
+      }
+    }
+  };
+  const renewed = async (
     r: Pick<RequestOptions, "method" | "path" | "query" | "body" | "task" | "idempotencyKey">,
   ) => {
     try {
