@@ -188,7 +188,7 @@ export function pairCalls(dir: string): Paired {
   return { paired: out.length, problems };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.main) {
   const dir = process.argv[2];
   if (dir === undefined) {
     process.stderr.write("usage: pair.ts <run directory>\n");

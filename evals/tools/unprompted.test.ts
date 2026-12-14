@@ -5,6 +5,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { INSTRUCTIONS } from "../../packages/server/src/mcp/texts.ts";
 import { parseCliArgs, runUnpromptedEval } from "./unprompted.ts";
@@ -32,7 +33,7 @@ import {
 } from "./unprompted-presentations.ts";
 import { loadProfiles, profileTableMap, validateProfile } from "./unprompted-schema.ts";
 
-const REPO = resolve(new URL("../..", import.meta.url).pathname);
+const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
 const SERVER_INSTRUCTIONS = [
   "saveslot is this user's long-term record.",

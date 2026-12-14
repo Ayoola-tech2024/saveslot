@@ -54,6 +54,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { initLocalHome, sessionFile } from "@fluxvita/saveslot-service";
 import { osFileLock, PgliteBackend } from "@fluxvita/saveslot-store-pglite";
 import { parse, stringify } from "yaml";
@@ -70,7 +71,7 @@ import { sourceIds } from "./source-ids.ts";
 
 type Obj = Record<string, unknown>;
 
-const REPO = resolve(new URL("../..", import.meta.url).pathname);
+const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const BIN = join(REPO, "packages", "saveslot", "src", "bin.ts");
 
 interface Call {
@@ -776,7 +777,7 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
   say(`The service is stopped; its home stays in ${home}.`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.main) {
   const parsed = runnerArgs(process.argv.slice(2));
   if ("error" in parsed) fail(parsed.error);
   await runVariant(parsed as Exclude<RunnerArgs, { error: string }>).catch((e: unknown) =>

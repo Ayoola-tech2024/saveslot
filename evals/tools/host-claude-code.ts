@@ -50,6 +50,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   type Configuration,
   claudeArgs,
@@ -73,7 +74,7 @@ import { type AgentHost, type AgentStep, fail, type RunSetup, runVariant } from 
 
 type Obj = Record<string, unknown>;
 
-const PROXY = resolve(new URL("./mcp-proxy.ts", import.meta.url).pathname);
+const PROXY = resolve(fileURLToPath(new URL("./mcp-proxy.ts", import.meta.url)));
 
 const say = (s = "") => process.stdout.write(`${s}\n`);
 

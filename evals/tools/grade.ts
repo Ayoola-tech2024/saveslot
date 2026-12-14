@@ -80,7 +80,7 @@ export function gradeArgs(
 const read = (file: string) => readFileSync(file, "utf8");
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.main) {
   const say = (s = "") => process.stdout.write(`${s}\n`);
   const stop = (message: string): never => {
     process.stderr.write(`error: ${message}\n`);

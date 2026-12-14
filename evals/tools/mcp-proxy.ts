@@ -147,7 +147,7 @@ function lines(stream: NodeJS.ReadableStream, each: (line: string) => void, end:
   });
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.main) {
   const parsed = proxyArgs(process.argv.slice(2));
   if ("error" in parsed) {
     process.stderr.write(`${parsed.error}\n`);
