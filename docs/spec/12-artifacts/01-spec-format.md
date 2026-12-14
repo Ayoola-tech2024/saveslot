@@ -24,11 +24,13 @@ interface ArtifactSpec {
 
 - **What a Spec does not contain**: the Artifact ID, the tenant it belongs to, the referenced slot, the revision number, the author, times. The server keeps these outside the Spec ([`../04-contract.md`](../04-contract.md) §18). So the same Spec can be handed over as a reference for use with another slot; which slot is referenced is given at creation.
 - **Unknown keys are always rejected** (`unknown_key`), including those in nested objects. So a misspelled key is never silently ignored.
-- **The whole Spec is at most 64 KiB**, counted in UTF-8 bytes of the JSON source received: the source is the stored text, with no separate serialization.
-- **Saved as the JSON source received**: what is stored is the JSON text received, not one byte changed: not serialized again, not normalized, with the order of keys as it was; `artifact.get` returns this text as it is. Execution and display follow the stored order: `queries` are run in the order written, `blocks` are shown in array order.
+- **The whole Spec is at most 64 KiB**, counted in UTF-8 bytes of the stored text (next item).
+- **The stored text**: when the whole Spec comes in the JSON body of an HTTP request, what is stored is the JSON text received, not one byte changed: not serialized again, not normalized, with the order of keys as it was. Over MCP, where the host or an SDK has already parsed the parameters, and for the result of a JSON Patch, the server serializes the Spec once and stores that text; the order of its keys is then the server's, which need not be the caller's. Either way the stored text is not serialized again afterwards, and `artifact.get` returns it as it is. Execution and display follow the stored order: `queries` are run in the order written, `blocks` are shown in array order.
 - **How names are written**: parameter names, query names and block IDs are all `^[a-z][a-z0-9_]{0,31}$`, each unique within its own set.
 - **Plain text**: every string in a Spec meant for people (titles, descriptions, labels, block text) is plain text, not Markdown, and HTML is not interpreted.
-- **Strings must already be NFC**: any string in a Spec (keys and values) that, once decoded (with `\u` escapes resolved), is not Unicode NFC is rejected by the validation (`malformed`, with `path` pointing to that string). The server does not normalize for the caller: normalizing the decoded strings would mean serializing again, against "saved as the source"; normalizing only the JSON text would not reach characters written as escapes.
+- **Strings must already be NFC**: any string in a Spec (keys and values) that, once decoded (with `\u` escapes resolved), is not Unicode NFC is rejected by the validation (`malformed`, with `path` pointing to that string). The server does not normalize for the caller: normalizing would change strings the caller wrote, and a text stored as received would have to be serialized again; normalizing only the JSON text would not reach characters written as escapes.
+- **A key twice in one object**: when the JSON text received is stored (HTTP), an object in it that has the same key twice is rejected by the validation (`malformed`, with `path` pointing to that object). Through the other channels the Spec arrives already parsed, and the question does not arise.
+- **At most 32 levels deep**: objects and arrays nest at most 32 deep, the Spec itself being the first (a valid Spec nests about 6 deep). A deeper object or array is rejected by the validation (`malformed`, with `path` pointing to where the limit is reached), whether the Spec arrives as text or already parsed. The same limit holds for a `value` in a JSON Patch (`malformed` at `"/patch/<n>"`).
 
 ## 2. What is not accepted
 
@@ -73,7 +75,7 @@ interface ChoiceParam {
 }
 ```
 
-- **Dates are computed in the slot's time zone**: at evaluation, `today`, `this_week` and the like are turned into start and end dates (first and last day included) in the time zone of the slot the Artifact references; a week starts on Monday, the same as `date_trunc('week', …)` in restricted SQL.
+- **Dates are computed in the slot's time zone**: at evaluation, `today`, `this_week` and the like are turned into start and end dates (first and last day included) in the time zone of the slot the Artifact references; a week starts on Monday, the same as `date_trunc('week', …)` in restricted SQL. `this_week`, `this_month` and `this_year` are the whole calendar period that holds today (Monday to Sunday, the 1st to the last day of the month, January 1 to December 31), days after today included, as `last_week` and `last_month` are the whole period before; `today` and `yesterday` are one day, and `last_7_days`, `last_30_days` and `last_90_days` end today. For a range up to today, use a `last_…_days` preset.
 - **How values are written**: `integer` as a decimal string, `date` as `YYYY-MM-DD`, the same as the encoding of values in the contract.
 - **No multiple choice**: the number of selected items is not fixed, so it cannot be written as a fixed number of positional parameters, and restricted SQL takes no array parameters ([`11-restricted-sql.md`](../03-data-model/11-restricted-sql.md) "Statement shape").
 - **Options are static**: they are not taken from query results, so the value passed in can be checked before evaluation ([`03-evaluation.md`](03-evaluation.md) §3).
@@ -130,8 +132,8 @@ Saving (create, update, restore) takes the steps below in order; if a step has e
 |---|---|
 | `malformed` | Not valid JSON, a value of the wrong type, or a string that is not NFC once decoded (§1) |
 | `out_of_bounds` | A count, length or size over its limit (with `max`) |
-| `duplicate_name` | A block ID or option value repeats; also used, with `reason: "name"`, when a name is not written as required |
-| `unknown_reference` | A block refers to a query that does not exist (including the query name of a `{{query_name.column_name}}` in a body); `args` refers to a parameter that does not exist, or `part` does not fit the kind of the parameter |
+| `duplicate_name` | A block ID or option value repeats; also used, with `reason: "name"`, when a declared name (a parameter name, a query name, a block ID) is not written as required |
+| `unknown_reference` | A block refers to a query that does not exist (including the query name of a `{{query_name.column_name}}` in a body, and a `query` or `based_on` entry not written as a name: it names no query); `args` refers to a parameter that does not exist, or `part` does not fit the kind of the parameter |
 | `untrusted_marker` | Leftover untrusted boundary marks |
 
 **New detail codes**:

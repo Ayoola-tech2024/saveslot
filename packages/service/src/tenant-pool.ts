@@ -98,10 +98,12 @@
 import {
   type AnchorStore,
   abortImportOnOpen,
+  currentRole,
   finishImport,
   importEventInLog,
   META_KEYS,
   nextRetryDelay,
+  noteSessionRole,
   type OpenTenantDecision,
   type OpenTenantStop,
   openTenant,
@@ -113,6 +115,13 @@ import {
   type TenantStore,
   type Tx,
 } from "@fluxvita/saveslot-kernel";
+import {
+  type AppStorageOpened,
+  AppStorageUnavailable,
+  DEFAULT_APP_ROLE,
+  openAppStorageOf,
+} from "./app-storage.ts";
+import { settleArtifactRegister } from "./artifact-settle.ts";
 import { storageRefusal } from "./contract-error.ts";
 import type { ControlPlane, TenantEntry, TenantId, UserId } from "./control-plane.ts";
 import { type ImportHold, type ImportHolders, ImportHoldLost } from "./import-holders.ts";
@@ -128,6 +137,8 @@ export interface OpenTenant {
   readonly owner: UserId;
   readonly store: TenantStore;
   readonly anchor: AnchorStore;
+  /** Its application-layer storage as opened, or why it could not be; absent where none is kept. */
+  readonly app?: AppStorageOpened | AppStorageUnavailable;
 }
 
 export interface TenantPoolOptions {
@@ -179,6 +190,26 @@ export interface TenantPoolOptions {
   ) => void;
   /** An opening of a tenant that failed, with its error, once an opening (its uses get it too). */
   readonly onOpenFailed?: (tenant: TenantId, error: unknown) => void;
+  /**
+   * The application-layer role (06-cli §4.1 `SAVESLOT_APP_ROLE`); `DEFAULT_APP_ROLE` when absent.
+   */
+  readonly appRole?: string;
+  /**
+   * A tenant's application-layer storage made at its opening, with its layers; or, once a process,
+   * one of the first layer that could have two (02-architecture §9 `app_storage_layer`).
+   */
+  readonly onAppStorage?: (tenant: TenantId, opened: AppStorageOpened) => void;
+  /**
+   * A tenant's application-layer storage that could not be opened: the tenant serves the kernel,
+   * and the operations that use the storage answer `unavailable` (02-architecture §9
+   * `app_storage_unavailable`).
+   */
+  readonly onAppStorageUnavailable?: (tenant: TenantId, why: AppStorageUnavailable) => void;
+  /**
+   * An Artifact the register has as deleted, found in the tenant's storage and deleted again: the
+   * database was replaced by an earlier one unnoticed (02-architecture §9 `artifact_deleted_again`).
+   */
+  readonly onArtifactDeletedAgain?: (tenant: TenantId, artifact: string) => void;
   /**
    * Told when a use is refused because the tenant's storage format upgrade failed and its back-off
    * has not passed: once a wait, at its first refusal. With the error the failure gave (refused with
@@ -471,6 +502,8 @@ export class TenantPool {
   readonly #retried = new Set<TenantId>();
   /** Tenants whose storage format upgrade failed on opening, and their back-off (see the head). */
   readonly #upgradeFailed = new Map<TenantId, UpgradeFailure>();
+  /** The tenants of the first layer told, once a process, that they could have two. */
+  readonly #appCouldTold = new Set<TenantId>();
 
   constructor(o: TenantPoolOptions) {
     this.options = o;
@@ -1342,6 +1375,52 @@ export class TenantPool {
       // write lock, not a lock of their own.
       for (const r of await resumeMigrations(store, { now: this.#now() }))
         if (r.outcome === "deferred" || r.outcome === "failed") this.#reportMigration(tenant, r);
+      // The application-layer storage (02-architecture §8 «Application-layer storage»): made, or
+      // upgraded, under the tenant's write lock, before the tenant serves.
+      // Storage that cannot be opened (its role dropped or no longer settable, a format this
+      // version does not take): told, and the tenant serves the kernel all the same; only the
+      // operations that use it are refused (`unavailable`). A transient failure is tried once more.
+      // The role statements run as, read first: restricted SQL runs only as it (02-architecture §8).
+      const role = await store.read((tx) => currentRole(tx));
+      const app = await openAppStorageOf(store, {
+        mode: "server",
+        role: this.options.appRole ?? DEFAULT_APP_ROLE,
+      });
+      try {
+        if (app instanceof AppStorageUnavailable)
+          this.options.onAppStorageUnavailable?.(tenant, app);
+        else if (app.made || (app.could !== undefined && !this.#appCouldTold.has(tenant))) {
+          if (!app.made) this.#appCouldTold.add(tenant);
+          this.options.onAppStorage?.(tenant, app);
+        }
+      } catch {
+        // A report that fails is not the pool's failure.
+      }
+      // The Artifact deletion register settled with that storage, before the tenant serves
+      // (12-artifacts/04-lifecycle §2 «When a tenant is opened»): after a restore or an import, the
+      // Artifacts deleted since deleted again.
+      // Not while the storage cannot be opened: nothing there is served, and the restore count not
+      // yet settled is settled at an opening that can.
+      // The register is read all the same: one that cannot be read stops the opening.
+      if (control.artifactRegister !== undefined && app instanceof AppStorageUnavailable)
+        await control.artifactRegister.read(tenant);
+      else if (control.artifactRegister !== undefined) {
+        const settled = await settleArtifactRegister({
+          store,
+          register: control.artifactRegister,
+          tenant,
+          restoreCount: (await control.anchors.read(tenant)).restoreCount,
+          role: this.options.appRole ?? DEFAULT_APP_ROLE,
+        });
+        if (settled.kind === "reconciled")
+          for (const artifact of settled.deletedAgain) {
+            try {
+              this.options.onArtifactDeletedAgain?.(tenant, artifact);
+            } catch {
+              // A report that fails is not the pool's failure.
+            }
+          }
+      }
       const slot = this.#slot(tenant);
       // One storage object for as long as the tenant is open: what the kernel keeps by storage
       // (the read buffer, the restore count) stays with it.
@@ -1353,11 +1432,19 @@ export class TenantPool {
           : watchingSeal(store, () => {
               if (slot.lent?.store === lent) slot.sealedSeen = true;
             });
+      noteSessionRole(lent, role);
       // The residue clean-up after the tombstones this opening put, or one not done before tried
       // again on opening (02-architecture §7 «物理删除按时执行»). Not waited for: its use of the
       // tenant waits for this opening to end.
       void this.options.residue?.opened(tenant, executed);
-      return { tenant, owner: entry.owner, store: lent, anchor: control.anchors, ref: entry.ref };
+      return {
+        tenant,
+        owner: entry.owner,
+        store: lent,
+        anchor: control.anchors,
+        ref: entry.ref,
+        app,
+      };
     } catch (e) {
       await store.close().catch(() => {});
       throw e;

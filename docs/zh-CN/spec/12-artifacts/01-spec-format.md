@@ -24,11 +24,13 @@ interface ArtifactSpec {
 
 - **Spec 里没有的东西**：Artifact ID、所属租户、引用的 slot、修订号、作者、时间。这些由服务端放在 Spec 之外（[`../04-contract.md`](../04-contract.md) §18）。所以同一份 Spec 可以作为参考交给另一个 slot 使用，引用哪个 slot 在新建时指定。
 - **未知的键一律拒绝**（`unknown_key`），包括嵌套对象里的。这样拼错的键不会被静默忽略。
-- **整个 Spec 至多 64 KiB**，按收到的 JSON 原文的 UTF-8 字节数计：原文就是存下的文本，不另做序列化。
-- **按收到的 JSON 原文保存**：存下的是收到的 JSON 文本，一个字节都不改：不重新序列化、不做规范化，键的次序照原样；`artifact.get` 原样返回这段文本。执行与显示的次序都照存下的次序：`queries` 按书写顺序执行，`blocks` 按数组顺序显示。
+- **整个 Spec 至多 64 KiB**，按存下的文本（下一条）的 UTF-8 字节数计。
+- **存下的文本**：整个 Spec 经 HTTP 请求的 JSON 正文送来时，存下的是收到的 JSON 文本，一个字节都不改：不重新序列化、不做规范化，键的次序照原样。经 MCP（宿主或 SDK 已经把参数解析过了）以及 JSON Patch 的结果，由服务端把 Spec 序列化一次，存下这段文本；这时键的次序是服务端的，不一定是调用方写的次序。两种情况下存下的文本之后都不再重新序列化，`artifact.get` 原样返回。执行与显示的次序都照存下的次序：`queries` 按书写顺序执行，`blocks` 按数组顺序显示。
 - **名字的写法**：参数名、查询名、区块 ID 都是 `^[a-z][a-z0-9_]{0,31}$`，各自在自己的集合里唯一。
 - **纯文本**：Spec 里所有给人看的字符串（标题、说明、标签、区块文字）都是纯文本，不是 Markdown，不解释 HTML。
-- **字符串必须已是 NFC**：Spec 里任何一个字符串（键与值），解码之后（`\u` 转义还原之后）不是 Unicode NFC 的，校验拒绝（`malformed`，`path` 指到这个字符串）。服务端不替调用方规范化：规范化解码后的字符串就得重新序列化，与「按原文保存」相悖；只对 JSON 文本做规范化，又碰不到写成转义的字符。
+- **字符串必须已是 NFC**：Spec 里任何一个字符串（键与值），解码之后（`\u` 转义还原之后）不是 Unicode NFC 的，校验拒绝（`malformed`，`path` 指到这个字符串）。服务端不替调用方规范化：规范化会改掉调用方写的字符串，按原文存的文本也就得重新序列化；只对 JSON 文本做规范化，又碰不到写成转义的字符。
+- **同一个对象里键出现两次**：存下收到的 JSON 文本时（HTTP），其中某个对象有重复的键，校验拒绝（`malformed`，`path` 指到这个对象）。经其他渠道送来的 Spec 已经解析过，不存在这个问题。
+- **至多嵌套 32 层**：对象与数组至多嵌套 32 层，Spec 本身算第一层（合法的 Spec 大约 6 层）。更深的对象或数组，校验拒绝（`malformed`，`path` 指到到达上限的那一处），不论 Spec 是以文本送来还是已经解析过。JSON Patch 里的 `value` 同样受这个上限（`malformed`，`path` 是 `"/patch/<n>"`）。
 
 ## 2. 不接受的东西
 
@@ -73,7 +75,7 @@ interface ChoiceParam {
 }
 ```
 
-- **日期按 slot 的时区计算**：`today`、`this_week` 等在求值时按 Artifact 引用的 slot 的时区换成起止日期（含首日、含末日）；周以周一为始，与受限 SQL 的 `date_trunc('week', …)` 一致。
+- **日期按 slot 的时区计算**：`today`、`this_week` 等在求值时按 Artifact 引用的 slot 的时区换成起止日期（含首日、含末日）；周以周一为始，与受限 SQL 的 `date_trunc('week', …)` 一致。`this_week`、`this_month`、`this_year` 是含今天的整个日历周期（周一到周日、当月 1 日到月末、1 月 1 日到 12 月 31 日），今天之后的日子也在内，与 `last_week`、`last_month` 取上一个完整周期一致；`today`、`yesterday` 各是一天，`last_7_days`、`last_30_days`、`last_90_days` 都截止到今天。要「截止到今天」，用 `last_…_days`。
 - **值的写法**：`integer` 写成十进制字符串，`date` 写成 `YYYY-MM-DD`，与契约里值的编码一致。
 - **不做多选**：选中项个数不固定，写不成固定个数的位置参数，而受限 SQL 不收数组参数（[`11-restricted-sql.md`](../03-data-model/11-restricted-sql.md)「语句形状」）。
 - **选项是静态的**：不从查询结果里取，所以能在求值前核对传来的值（[`03-evaluation.md`](03-evaluation.md) §3）。
@@ -130,8 +132,8 @@ type QueryArg =
 |---|---|
 | `malformed` | 不是合法 JSON，值的类型不对，或字符串解码之后不是 NFC（§1） |
 | `out_of_bounds` | 个数、长度、大小超限（带 `max`） |
-| `duplicate_name` | 区块 ID、选项值重复；名字不符合写法时也用它，`reason: "name"` |
-| `unknown_reference` | 区块引用了不存在的查询（含正文里 `{{查询名.列名}}` 的查询名）；`args` 引用了不存在的参数，或 `part` 与参数种类不符 |
+| `duplicate_name` | 区块 ID、选项值重复；声明的名字（参数名、查询名、区块 ID）不符合写法时也用它，`reason: "name"` |
+| `unknown_reference` | 区块引用了不存在的查询（含正文里 `{{查询名.列名}}` 的查询名，以及不符合名字写法的 `query`、`based_on` 项：它不指向任何查询）；`args` 引用了不存在的参数，或 `part` 与参数种类不符 |
 | `untrusted_marker` | 残留的不可信边界标记 |
 
 **新增的明细码**：

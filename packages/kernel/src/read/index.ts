@@ -13,6 +13,7 @@ export {
 } from "./catalog.ts";
 export { changesInTx } from "./changes.ts";
 export { draftDocument, ruleTexts, ruleTextsOf, slotDocument } from "./documents.ts";
+export { lastExecutedDeletionInTx } from "./executed-deletion.ts";
 export { FORMER_VERSIONS, formerVersions } from "./former.ts";
 export {
   asOfInTx,
@@ -58,7 +59,9 @@ export { logPosition, restoreCount } from "./select.ts";
 export {
   type NamedTable,
   resolveTableAt,
+  type SlotState,
   slotCreators,
+  slotState,
   type Visibility,
   type VisibleSlot,
   visibleSlots,
@@ -74,6 +77,7 @@ export {
   sourcesInTx,
 } from "./sources.ts";
 export {
+  analyzeSqlInTx,
   type LinkedSqlFetch,
   type LinkedSqlRef,
   READ_ROWS_THRESHOLD,
@@ -82,6 +86,7 @@ export {
   SQL_TIMEOUT_MS,
   type SqlColumn,
   type SqlInput,
+  type SqlNames,
   type SqlOutput,
   type SqlReadResult,
   sqlInTx,

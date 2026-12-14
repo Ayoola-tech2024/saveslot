@@ -2548,7 +2548,7 @@ interface ArtifactProblem { path: string; code: ValidationDetailCode | ErrorCode
 /** artifact.create */
 interface ArtifactCreateParams extends WriteCommonParams {
   slot: SlotName | SlotId;             // 按名字给时解析成 slot_id 存下
-  spec: ArtifactSpec;                  // 按收到的 JSON 原文保存（12-artifacts/01-spec-format §1）
+  spec: ArtifactSpec;                  // 按 12-artifacts/01-spec-format §1 的规则存为文本
   note?: string;                       // 这次修订的说明，至多 200 个字符；同 Spec 核对不可信边界标记
 }
 
@@ -2570,7 +2570,7 @@ interface ArtifactRestoreParams extends WriteCommonParams {
   to_rev: number;                      // 修订号；已删掉或比当前大：not_found（revision）
 }
 
-/** artifact.delete：删除 Artifact、它的修订与幂等记录。不动 slot 数据。 */
+/** artifact.delete：删除 Artifact 与它的修订；它的幂等记录保留到窗口结束。不动 slot 数据。 */
 interface ArtifactDeleteParams extends WriteCommonParams {
   artifact: ArtifactId;
   base_rev: string;                    // 修订标记；必填，不是当前修订的标记报 artifact_outdated

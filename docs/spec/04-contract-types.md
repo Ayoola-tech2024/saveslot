@@ -2545,7 +2545,7 @@ interface ArtifactProblem { path: string; code: ValidationDetailCode | ErrorCode
 /** artifact.create */
 interface ArtifactCreateParams extends WriteCommonParams {
   slot: SlotName | SlotId;             // when given by name, resolved to slot_id and stored as such
-  spec: ArtifactSpec;                  // saved as the JSON source received (12-artifacts/01-spec-format §1)
+  spec: ArtifactSpec;                  // stored as text by the rules of 12-artifacts/01-spec-format §1
   note?: string;                       // a note on this revision, at most 200 characters; checked for untrusted boundary marks as the Spec is
 }
 
@@ -2567,7 +2567,7 @@ interface ArtifactRestoreParams extends WriteCommonParams {
   to_rev: number;                      // a revision number; deleted or larger than the current one: not_found (revision)
 }
 
-/** artifact.delete: delete the Artifact, its revisions and its idempotency records. Slot data is not touched. */
+/** artifact.delete: delete the Artifact and its revisions; its idempotency records stay until their window ends. Slot data is not touched. */
 interface ArtifactDeleteParams extends WriteCommonParams {
   artifact: ArtifactId;
   base_rev: string;                    // a revision token; required, and one that is not the current revision's token reports artifact_outdated

@@ -891,13 +891,13 @@ Artifact 是 Agent 为用户做出来的、slot 数据的长期视图：一份�
 
 - `artifact.create` 生成修订 1；`update`、`restore` 各生成一个新修订（[`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §1）。每个租户至多 200 个 Artifact，再新建报 `invalid_argument`（`too_many_artifacts`）。`create`、`update`、`restore` 都按 [`12-artifacts/01-spec-format.md`](12-artifacts/01-spec-format.md) §6 校验，以调用者的身份试跑；失败报 `validation_failed`（`artifact`），原修订不动。成功的回执可以带提醒（types 第 7 节），不带试跑的行。
 - `update`、`restore`、`delete` 都必须带 `base_rev`，它是修订标记（`rev_token`，`<rev>.<恢复次数>`）。不是当前修订的标记：报 `artifact_outdated`，附 `current_rev` 与 `current_rev_token`；租户恢复之前拿到的标记一律对不上（[`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §1）。核对与新修订的插入（删除时是删除）在同一个事务里，持有这个 Artifact 行的锁。
-- `update` 收整份 Spec 或 JSON Patch（RFC 6902 的子集，含 `test`）。按下标定位区块时，下标写错的改动可能落在别的区块上而整份校验照样通过，所以改某个区块之前先用 `test` 核对它的 `id`。一项 `test` 不成立报 `validation_failed`（`patch_test_failed`），路径不存在报 `validation_failed`（`patch_path_missing`），`path` 都是 `"/patch/<n>"`；整个 patch 不应用。
+- `update` 收整份 Spec 或 JSON Patch（RFC 6902 的子集，含 `test`）。按下标定位区块时，下标写错的改动可能落在别的区块上而整份校验照样通过，所以改某个区块之前先用 `test` 核对它的 `id`。一项 `test` 不成立报 `validation_failed`（`patch_test_failed`），路径不存在报 `validation_failed`（`patch_path_missing`），`path` 都是 `"/patch/<n>"`；整个 patch 不应用。操作按写的样子收，比 RFC 6902 §4 严（那里对操作没有定义的成员一概忽略）：子集之外的操作、不是 JSON 指针的 `path` 或 `from`、`move` 以外的操作带 `from`、`test`/`add`/`replace` 缺 `value` 或 `remove`/`move` 带 `value`、把一个值移进它自己，都报 `validation_failed`（`malformed`，`path` 是 `"/patch/<n>"`）；`op`、`path`、`from`、`value` 以外的成员，在它那里报 `unknown_key`。至多 50 项操作（`out_of_bounds`，`path` 是 `"/patch"`）。
 - Spec 与修订说明（`note`）里任何字符串含不可信边界标记，报 `validation_failed`（`untrusted_marker`），同 `schema_draft`。
 - `get` 的 `rev` 与 `restore` 的 `to_rev` 是修订号：已删掉的修订或比当前大的号报 `not_found`（`revision`）。
 - 引用的 slot 不能改：要换 slot，新建一个 Artifact。
 - **网页会话不能改查询部分**（Spec 的 `queries` 与 `params`；其余是展示部分）：`update` 或 `restore` 的结果与 `base_rev` 的查询部分不同，报 `invalid_argument`（`queries_need_agent`）。改查询交给 Agent；人在查看界面里只调整版式（[`13-web-viewer/`](13-web-viewer/README.md)）。 比较时把 `queries` 与 `params`（含各参数的 `custom`、`max_days` 等全部键；没有 `params` 等于 `{}`）各按 RFC 8785（JCS）规范化后逐字节比较。
 - 幂等按第 14 节，在应用层存储里实现：没给 `idempotency_key` 时请求键 = 调用方 + `task` + 规范化后的请求内容，窗口 10 分钟；给了键 24 小时，同一个键配不同的内容报 `invalid_argument`；只对产生了结果的请求去重。请求键上有唯一约束：两个进程收到同一个请求，只有一个执行，另一个等它结束或读它的结果。幂等记录只存重放要用的 Artifact ID、修订号与修订标记（删除另记修订数；只有成功的请求留下记录），不存标题、Spec、修订说明这类用户文字；重放的回执按当前状态重建：`create`、`update`、`restore` 给 Artifact 当前的摘要，Artifact 已被删除时只给 ID、修订号与修订标记；`delete` 给不带标题的摘要（ID、修订号、修订标记）与删掉的修订数（types 第 10.3 节）。过了窗口的幂等记录在过期之后一天之内物理删除（architecture「应用层存储」）。
-- `artifact.delete` 删除 Artifact、它的修订与幂等记录，不动 slot 数据。删掉的 Artifact 记进锚点存储的 Artifact 删除登记，租户从备份恢复之后再删一次，不随恢复回来（[`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §2）。
+- `artifact.delete` 删除 Artifact 与它的修订，不动 slot 数据。它的幂等记录保留到窗口结束：之前对它的创建、修改或恢复的重试按重放作答（`ArtifactRef`），不再做一次。删掉的 Artifact 记进锚点存储的 Artifact 删除登记，租户从备份恢复之后再删一次，不随恢复回来（[`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §2）。
 
 **健康检查**
 
