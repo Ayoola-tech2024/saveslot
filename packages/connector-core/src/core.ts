@@ -478,9 +478,11 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
     },
 
     async sources(account) {
+      // The counts kept as records are written (`record_counts`, schema.ts), not counted here.
       const { rows } = await ctx.db.query<{ id: string; source: string; records: string }>(
         `select a.id, a.source,
-                (select count(*) from ${s}.records r where r.source_account_id = a.id and not r.deleted)::text as records
+                (select coalesce(sum(c.records), 0) from ${s}.record_counts c
+                   where c.source_account_id = a.id)::text as records
          from ${s}.source_accounts a where a.account = $1 order by a.created_at`,
         [account],
       );
@@ -496,9 +498,8 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
           records: string;
           deleted: string;
         }>(
-          `select slot, table_name, count(*) filter (where not deleted)::text as records,
-                  count(*) filter (where deleted)::text as deleted
-           from ${s}.records where source_account_id = $1 group by slot, table_name`,
+          `select slot, table_name, records::text as records, deleted::text as deleted
+           from ${s}.record_counts where source_account_id = $1`,
           [r.id],
         );
         const counts = new Map(counted.map((c) => [`${c.slot}\n${c.table_name}`, c]));
@@ -764,7 +765,7 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
       const forgotten = await ctx.db.transaction(async (tx) => {
         // Its source accounts first, in one order, as `forgetSourceAccount` takes one: the two then
         // lock the same rows in the same order, and one waits for the other rather than deadlock.
-        await tx.query(
+        const { rows: accounts } = await tx.query<{ id: string }>(
           `select id from ${s}.source_accounts where account = $1 order by id for update`,
           [account],
         );
@@ -773,6 +774,10 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
           [account],
         );
         await tx.query(`delete from ${s}.source_accounts where account = $1`, [account]);
+        // Down to zero with the records the cascade took: the rows go too.
+        await tx.query(`delete from ${s}.record_counts where source_account_id = any($1::text[])`, [
+          accounts.map((a) => a.id),
+        ]);
         await tx.query(`delete from ${s}.sync_connections where account = $1`, [account]);
         return rows;
       });
@@ -802,6 +807,10 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
         // The rest goes with it, by `on delete cascade`: its connections and their idempotency
         // keys, its layouts, and with them their tables and records.
         await tx.query(`delete from ${s}.source_accounts where id = $1`, [sourceAccount]);
+        // Its counts, down to zero with the records the cascade took (`record_counts`).
+        await tx.query(`delete from ${s}.record_counts where source_account_id = $1`, [
+          sourceAccount,
+        ]);
         return rows;
       });
       await settle(forgotten.map((r) => r.id));

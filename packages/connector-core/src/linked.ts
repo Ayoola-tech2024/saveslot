@@ -499,31 +499,38 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
     if (!table.byTime || whole.some((w) => w.from === undefined && w.to === undefined)) {
       return { ...entry, rows: 0, earliest: null, latest: null };
     }
+    // The rows held back are counted and taken from the table's count as kept; the earliest and
+    // latest come from the stretches between the parts held back, each a seek on the event-time
+    // index. Neither reads the rows left in.
     const params: unknown[] = [table.sourceAccount, table.slot, table.name];
     const param = (v: unknown) => `$${params.push(v)}`;
-    const held = whole.map(
-      (w) =>
-        `not (${[
-          ...(w.from === undefined ? [] : [`event_at >= ${toTimestamp(param(w.from))}`]),
-          ...(w.to === undefined ? [] : [`event_at < ${toTimestamp(param(w.to))}`]),
-        ].join(" and ")})`,
-    );
+    const range = (from: number | undefined, to: number | undefined) =>
+      [
+        ...(from === undefined ? [] : [`event_at >= ${toTimestamp(param(from))}`]),
+        ...(to === undefined ? [] : [`event_at < ${toTimestamp(param(to))}`]),
+      ].join(" and ") || "true";
+    const ofTable = `from ${s}.records
+       where source_account_id = $1 and slot = $2 and table_name = $3 and event_at is not null`;
+    const between = openStretches(whole);
+    const first = (agg: "min" | "max", stretches: typeof between) =>
+      stretches.length === 0
+        ? "null::timestamptz"
+        : `coalesce(${stretches.map((b) => `(select ${agg}(event_at) ${ofTable} and ${range(b.from, b.to)})`).join(", ")})`;
     const { rows } = await ctx.db.query<{
-      n: string;
+      held: string;
       earliest: string | null;
       latest: string | null;
     }>(
-      `select count(*)::text as n, ${epochMs("min(event_at)")} as earliest,
-              ${epochMs("max(event_at)")} as latest
-       from ${s}.records
-       where source_account_id = $1 and slot = $2 and table_name = $3 and event_at is not null
-         and ${held.join(" and ")}`,
+      `select (select count(*) ${ofTable}
+                 and (${whole.map((w) => `(${range(w.from, w.to)})`).join(" or ")}))::text as held,
+              ${epochMs(first("min", between))} as earliest,
+              ${epochMs(first("max", [...between].reverse()))} as latest`,
       params,
     );
     const r = rows[0];
     return {
       ...entry,
-      rows: Number(r?.n ?? 0),
+      rows: Math.max(0, (entry.rows ?? 0) - Number(r?.held ?? 0)),
       earliest: r?.earliest == null ? null : new Date(Number(r.earliest)).toISOString(),
       latest: r?.latest == null ? null : new Date(Number(r.latest)).toISOString(),
     };
@@ -1018,8 +1025,8 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
         } else asked.push({ target, parts });
       }
       if (asked.length > 0) {
-        // One statement for all of them: each table's records, by the event-time index where
-        // the table has a time.
+        // One statement for all of them: each table's count as kept (`record_counts`), and its
+        // earliest and latest event time from the event-time index.
         const { rows } = await ctx.db.query<{
           i: number;
           source: string | null;
@@ -1030,20 +1037,22 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
           earliest: string | null;
           latest: string | null;
         }>(
-          `select q.i, a.source, t.slot, t.definition, l.sv, c.n, c.earliest, c.latest
+          `select q.i, a.source, t.slot, t.definition, l.sv,
+                  (case when t.definition->'time'->>'type' = 'event' then coalesce(k.timed, 0)
+                        else coalesce(k.records, 0) end)::text as n,
+                  c.earliest, c.latest
            from unnest($2::text[], $3::text[], $4::text[]) with ordinality as q(sa, slot, tbl, i)
            left join ${s}.source_accounts a on a.id = q.sa and a.account = $1
            left join ${s}.layout_tables t on t.source_account_id = a.id
              and lower(t.slot) = lower(q.slot) and lower(t.name) = lower(q.tbl)
            left join ${s}.layouts l on l.source_account_id = t.source_account_id and l.slot = t.slot
+           left join ${s}.record_counts k on k.source_account_id = t.source_account_id
+             and k.slot = t.slot and k.table_name = t.name
            left join lateral (
-             select count(*)::text as n, ${epochMs("min(r.event_at)")} as earliest,
-                    ${epochMs("max(r.event_at)")} as latest
+             select ${epochMs("min(r.event_at)")} as earliest, ${epochMs("max(r.event_at)")} as latest
              from ${s}.records r
              where t.slot is not null and r.source_account_id = t.source_account_id and r.slot = t.slot
-               and r.table_name = t.name
-               and (case when t.definition->'time'->>'type' = 'event'
-                         then r.event_at is not null else not r.deleted end)
+               and r.table_name = t.name and r.event_at is not null
            ) c on true
            order by q.i`,
           [
@@ -1374,4 +1383,34 @@ function earlier(a: number | undefined, b: number | undefined): number | undefin
 function covers(part: Part, at: number | undefined): boolean {
   if (at === undefined) return true;
   return (part.from === undefined || at >= part.from) && (part.to === undefined || at < part.to);
+}
+
+/**
+ * The stretches of time between the parts held back, in order: where a row is read. Each part has
+ * at least one end (a part with neither holds back the whole table and is handled before).
+ */
+export function openStretches(
+  parts: readonly { readonly from: number | undefined; readonly to: number | undefined }[],
+): { from: number | undefined; to: number | undefined }[] {
+  const held = [...parts].sort(
+    (a, b) => (a.from ?? Number.NEGATIVE_INFINITY) - (b.from ?? Number.NEGATIVE_INFINITY),
+  );
+  const out: { from: number | undefined; to: number | undefined }[] = [];
+  let start: number | undefined;
+  let open = true;
+  for (const h of held) {
+    if (h.from === undefined || (start !== undefined && h.from <= start)) {
+      // Held from before where the stretch would start: it starts after this part, if later.
+    } else if (open) out.push({ from: start, to: h.from });
+    if (h.to === undefined) {
+      open = false;
+      break;
+    }
+    if (start === undefined || h.to > start) {
+      start = h.to;
+    }
+    open = true;
+  }
+  if (open) out.push({ from: start, to: undefined });
+  return out;
 }

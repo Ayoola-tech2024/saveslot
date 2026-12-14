@@ -10,7 +10,7 @@ import type { Sealer } from "./seal.ts";
 export const SCHEMA_NAME = /^[a-z][a-z0-9_]{0,62}$/;
 
 /** The layout version this build creates and reads. */
-const VERSION = 7;
+const VERSION = 8;
 
 /** SQLSTATEs of creating what is already there: a schema, a table, an index or sequence, a type. */
 const ALREADY_THERE = new Set(["23505", "42P06", "42P07", "42710"]);
@@ -63,6 +63,7 @@ async function migrateOnce(db: CoreDatabase, schema: string, sealer: Sealer): Pr
     if (current < 5) await version5(tx, s);
     if (current < 6) await version6(tx, s);
     if (current < 7) await version7(tx, s);
+    if (current < 8) await version8(tx, s);
     await tx.query(`delete from ${s}.meta`);
     await tx.query(`insert into ${s}.meta (version) values ($1)`, [VERSION]);
   });
@@ -410,5 +411,75 @@ async function version7(tx: Tx, s: string): Promise<void> {
   await tx.query(
     `insert into ${s}.sync_connections (account, connection)
      select distinct account, kernel_connection from ${s}.subscriptions where kernel_connection is not null`,
+  );
+}
+
+/**
+ * Each source table's counts, kept as records are written (`record_counts`): the records kept, the
+ * deleted ones, and those with an event time. Counting them from `records` on every call read the
+ * whole table of a source account, seconds on a large one; the source accounts' listing and the
+ * linked tables' figures read these instead.
+ *
+ * Triggers on `records` keep them, one statement at a time from its transition tables: whatever
+ * writes records (this build, an earlier one still running, a migration, a cascade when a layout
+ * goes) moves the counts in the same transaction. Writes to one source account are already taken
+ * one at a time (`gateway.ts`), so its count rows are not contended. The counts of a layout that
+ * goes fall to zero with its records and stay as zero rows.
+ *
+ * Making the triggers holds every write to `records` until the migration commits, so the counts
+ * taken from the records here miss none; on a large database that is the time of one pass over
+ * the table.
+ */
+async function version8(tx: Tx, s: string): Promise<void> {
+  await tx.query(`create table ${s}.record_counts (
+      source_account_id text not null,
+      slot text not null,
+      table_name text not null,
+      records bigint not null default 0,
+      deleted bigint not null default 0,
+      timed bigint not null default 0,
+      primary key (source_account_id, slot, table_name)
+    )`);
+  const add = (from: string, sign: string) =>
+    `select source_account_id, slot, table_name, ${sign}(not deleted)::int as records,
+            ${sign}deleted::int as deleted, ${sign}(event_at is not null)::int as timed from ${from}`;
+  const upsert = (rows: string) =>
+    `insert into ${s}.record_counts as c (source_account_id, slot, table_name, records, deleted, timed)
+       select source_account_id, slot, table_name, sum(records), sum(deleted), sum(timed)
+       from (${rows}) d group by source_account_id, slot, table_name
+       having sum(records) <> 0 or sum(deleted) <> 0 or sum(timed) <> 0
+     on conflict (source_account_id, slot, table_name) do update set
+       records = c.records + excluded.records, deleted = c.deleted + excluded.deleted,
+       timed = c.timed + excluded.timed`;
+  await tx.query(`create function ${s}.count_records() returns trigger language plpgsql as $f$
+    begin
+      if tg_op = 'INSERT' then
+        ${upsert(add("new_rows", ""))};
+      elsif tg_op = 'DELETE' then
+        ${upsert(add("old_rows", "-"))};
+      else
+        ${upsert(`${add("new_rows", "")} union all ${add("old_rows", "-")}`)};
+      end if;
+      return null;
+    end
+  $f$`);
+  // Made first: from here on writes to `records` wait for this transaction.
+  await tx.query(
+    `create trigger records_counted_insert after insert on ${s}.records
+     referencing new table as new_rows for each statement execute function ${s}.count_records()`,
+  );
+  await tx.query(
+    `create trigger records_counted_update after update on ${s}.records
+     referencing old table as old_rows new table as new_rows for each statement execute function ${s}.count_records()`,
+  );
+  await tx.query(
+    `create trigger records_counted_delete after delete on ${s}.records
+     referencing old table as old_rows for each statement execute function ${s}.count_records()`,
+  );
+  await tx.query(
+    `insert into ${s}.record_counts (source_account_id, slot, table_name, records, deleted, timed)
+     select source_account_id, slot, table_name, count(*) filter (where not deleted),
+            count(*) filter (where deleted), count(*) filter (where event_at is not null)
+     from ${s}.records group by source_account_id, slot, table_name`,
   );
 }

@@ -156,7 +156,7 @@ describe("migrating", () => {
       { id: "sa_1" },
     ]);
     expect((await db.query("select version from connector_core.meta")).rows).toEqual([
-      { version: 7 },
+      { version: 8 },
     ]);
   });
 
@@ -197,7 +197,7 @@ describe("migrating", () => {
       { n: 0 },
     ]);
     expect((await db.query("select version from connector_core.meta")).rows).toEqual([
-      { version: 7 },
+      { version: 8 },
     ]);
   });
 
@@ -223,7 +223,7 @@ describe("migrating", () => {
       { record_key: '["n1"]', data: { record_id: "n1" } },
     ]);
     expect((await db.query("select version from connector_core.meta")).rows).toEqual([
-      { version: 7 },
+      { version: 8 },
     ]);
   });
 
@@ -231,10 +231,10 @@ describe("migrating", () => {
     const pg = new PGlite();
     const db = pgliteDatabase(pg);
     await migrate(db, "connector_core", keyed);
-    await db.query("update connector_core.meta set version = 8");
-    await expect(migrate(db, "connector_core", keyed)).rejects.toThrow(/newer version \(8\)/);
+    await db.query("update connector_core.meta set version = 9");
+    await expect(migrate(db, "connector_core", keyed)).rejects.toThrow(/newer version \(9\)/);
     expect((await db.query("select version from connector_core.meta")).rows).toEqual([
-      { version: 8 },
+      { version: 9 },
     ]);
   });
 
@@ -284,6 +284,120 @@ describe("migrating", () => {
         saveslot: service,
       }),
     ).toThrow(/32 bytes/);
+  });
+});
+
+describe("counts kept as records are written (version 8)", () => {
+  /** Each table's counts as kept, and as counted from the records now. */
+  type Counts = {
+    source_account_id: string;
+    slot: string;
+    table_name: string;
+    records: number;
+    deleted: number;
+    timed: number;
+  };
+  const kept = async (db: CoreDatabase) =>
+    (
+      await db.query<Counts>(
+        `select source_account_id, slot, table_name, records::int, deleted::int, timed::int
+         from connector_core.record_counts order by 1, 2, 3`,
+      )
+    ).rows;
+  const counted = async (db: CoreDatabase) =>
+    (
+      await db.query<Counts>(
+        `select source_account_id, slot, table_name, count(*) filter (where not deleted)::int as records,
+                count(*) filter (where deleted)::int as deleted,
+                count(*) filter (where event_at is not null)::int as timed
+         from connector_core.records group by 1, 2, 3 order by 1, 2, 3`,
+      )
+    ).rows;
+  const record = (key: string, deleted: boolean, at: string | null, seq: number) => [
+    `["${key}"]`,
+    deleted ? null : `{"record_id":"${key}"}`,
+    deleted ? "" : "d",
+    deleted,
+    seq,
+    at,
+  ];
+  const insert = `insert into connector_core.records
+      (source_account_id, slot, table_name, record_key, data, digest, deleted, seq, updated_at, event_at)
+      values ('sa_1', 'health', $7, $1, $2, $3, $4, $5, now(), $6)`;
+
+  it("counts the records an earlier version kept, then follows every write, and a layout that goes", async () => {
+    const db = pgliteDatabase(new PGlite());
+    await migrate(db, "connector_core", keyed);
+    await db.query(
+      "insert into connector_core.source_accounts values ('sa_1', 'acc_ada', 'hc', now())",
+    );
+    await db.query("insert into connector_core.layouts values ('sa_1', 'health', 'UTC', now())");
+    await asVersion7(db);
+    // Kept, kept with no event time, deleted; in two tables.
+    await db.query(insert, [...record("n1", false, "2026-12-01T00:00:00Z", 1), "sleep"]);
+    await db.query(insert, [...record("n2", false, null, 2), "sleep"]);
+    await db.query(insert, [...record("n3", true, null, 3), "sleep"]);
+    await db.query(insert, [...record("s1", false, "2026-12-02T00:00:00Z", 4), "steps"]);
+    await migrate(db, "connector_core", keyed);
+    expect(await kept(db)).toEqual([
+      {
+        source_account_id: "sa_1",
+        slot: "health",
+        table_name: "sleep",
+        records: 2,
+        deleted: 1,
+        timed: 1,
+      },
+      {
+        source_account_id: "sa_1",
+        slot: "health",
+        table_name: "steps",
+        records: 1,
+        deleted: 0,
+        timed: 1,
+      },
+    ]);
+    // Written as the gateway writes: a new record, one changed, one deleted, one made again.
+    await db.query(insert, [...record("n4", false, "2026-12-03T00:00:00Z", 5), "sleep"]);
+    await db.query(
+      `insert into connector_core.records (source_account_id, slot, table_name, record_key, data, digest, deleted, seq, updated_at, event_at)
+       values ('sa_1', 'health', 'sleep', '["n2"]', '{}', 'e', false, 6, now(), '2026-12-04T00:00:00Z')
+       on conflict (source_account_id, slot, table_name, record_key)
+       do update set data = excluded.data, event_at = excluded.event_at, deleted = false`,
+    );
+    await db.query(
+      `update connector_core.records set deleted = true, data = null, event_at = null
+       where record_key = '["n1"]'`,
+    );
+    await db.query(
+      `update connector_core.records set deleted = false, data = '{}', event_at = '2026-12-05T00:00:00Z'
+       where record_key = '["n3"]'`,
+    );
+    expect(await kept(db)).toEqual(await counted(db));
+    expect(await kept(db)).toEqual([
+      {
+        source_account_id: "sa_1",
+        slot: "health",
+        table_name: "sleep",
+        records: 3,
+        deleted: 1,
+        timed: 3,
+      },
+      {
+        source_account_id: "sa_1",
+        slot: "health",
+        table_name: "steps",
+        records: 1,
+        deleted: 0,
+        timed: 1,
+      },
+    ]);
+    // The layout goes, and its records with it.
+    await db.query("delete from connector_core.layouts where source_account_id = 'sa_1'");
+    expect(await counted(db)).toEqual([]);
+    expect((await kept(db)).every((c) => c.records === 0 && c.deleted === 0 && c.timed === 0)).toBe(
+      true,
+    );
   });
 });
 
@@ -341,7 +455,7 @@ describe("migrating to rows that know their record (version 7)", () => {
         .rows,
     ).toEqual([{ made_seq: "0" }]);
     expect((await db.query("select version from connector_core.meta")).rows).toEqual([
-      { version: 7 },
+      { version: 8 },
     ]);
   });
 });
@@ -393,7 +507,7 @@ describe("migrating to layouts that grow (version 6)", () => {
       ]);
       expect(rows[1]?.digest).toBe(layoutDigest([sleepTable(), sleepTable("weight")] as never));
       expect((await db.query("select version from connector_core.meta")).rows).toEqual([
-        { version: 7 },
+        { version: 8 },
       ]);
     },
   );
@@ -508,7 +622,7 @@ describe("migrating to records in the clear (version 4)", () => {
       },
     ]);
     expect((await db.query("select version from connector_core.meta")).rows).toEqual([
-      { version: 7 },
+      { version: 8 },
     ]);
     const { rows: columns } = await db.query<{ data_type: string }>(
       `select data_type from information_schema.columns
@@ -579,7 +693,7 @@ describe("migrating to records in the clear (version 4)", () => {
     const empty = await version3();
     await createConnectorCore({ database: empty, ...zeros }).migrate();
     expect((await empty.query("select version from connector_core.meta")).rows).toEqual([
-      { version: 7 },
+      { version: 8 },
     ]);
     const deletedOnly = await version3();
     await put(deletedOnly, [["sleep", "n1", null]]);
@@ -873,8 +987,19 @@ async function asVersion5(db: CoreDatabase): Promise<void> {
   await db.query("update connector_core.meta set version = 5");
 }
 
+/** A schema as version 7 left it: no counts kept as records are written. */
+async function asVersion7(db: CoreDatabase): Promise<void> {
+  for (const event of ["insert", "update", "delete"]) {
+    await db.query(`drop trigger records_counted_${event} on connector_core.records`);
+  }
+  await db.query("drop function connector_core.count_records()");
+  await db.query("drop table connector_core.record_counts");
+  await db.query("update connector_core.meta set version = 7");
+}
+
 /** A schema as version 6 left it: records and rows without the record they stand for. */
 async function asVersion6(db: CoreDatabase): Promise<void> {
+  await asVersion7(db);
   await db.query("alter table connector_core.records drop column made_seq");
   await db.query("alter table connector_core.row_map drop column made_seq");
   await db.query("drop table connector_core.sync_connections");

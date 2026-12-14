@@ -16,6 +16,7 @@ import {
   type ReadPolicyInput,
   type ResolvedTable,
 } from "./index.ts";
+import { openStretches } from "./linked.ts";
 import {
   type Clock,
   call,
@@ -262,6 +263,29 @@ describe("the default window", () => {
   it("counts a table younger than a day as a day", () => {
     // 1,000 readings in the last hour: 1,000 a day (72 hours), not 24,000 (3 hours).
     expect(defaultWindowHours(1000, new Date(now.getTime() - 3_600_000), now)).toBe(72);
+  });
+});
+
+describe("the stretches between parts held back", () => {
+  it.each<[string, { from?: number; to?: number }[], { from?: number; to?: number }[]]>([
+    ["one part from a time on", [{ from: 10 }], [{ to: 10 }]],
+    ["one part up to a time", [{ to: 10 }], [{ from: 10 }]],
+    ["one part in between", [{ from: 10, to: 20 }], [{ to: 10 }, { from: 20 }]],
+    [
+      "parts out of order, one inside another, one touching the next",
+      [
+        { from: 30, to: 40 },
+        { from: 10, to: 20 },
+        { from: 12, to: 15 },
+        { from: 20, to: 25 },
+      ],
+      [{ to: 10 }, { from: 25, to: 30 }, { from: 40 }],
+    ],
+    ["parts that leave nothing", [{ to: 10 }, { from: 5 }], []],
+  ])("%s", (_what, parts, stretches) => {
+    const norm = (xs: readonly { from?: number | undefined; to?: number | undefined }[]) =>
+      xs.map((x) => ({ from: x.from, to: x.to }));
+    expect(norm(openStretches(norm(parts)))).toEqual(norm(stretches));
   });
 });
 
@@ -1379,6 +1403,38 @@ describe("catalog", () => {
       { rows: 3, latest: "2026-11-30T12:00:00.000Z" },
     ]);
     expect(asked).toHaveLength(0);
+  });
+
+  it("counts and times a connection's figures around parts held back at both ends and in between", async () => {
+    await start({
+      catalogCacheMs: 0,
+      readPolicy: () => ({
+        withhold: [
+          { to: "2026-11-30T10:30:00Z", reason: "before" },
+          { from: "2026-11-30T11:30:00Z", to: "2026-11-30T12:30:00Z", reason: "between" },
+          { from: "2026-11-30T12:00:00Z", to: "2026-11-30T12:15:00Z", reason: "inside another" },
+          { from: "2026-11-30T14:00:00Z", reason: "after" },
+        ],
+      }),
+    });
+    const { sourceAccount, token } = await wearable();
+    await write(core, token, [
+      hrOp("a", "2026-11-30T10:00:00Z", 61),
+      hrOp("b", "2026-11-30T11:00:00Z", 62),
+      hrOp("c", "2026-11-30T12:00:00Z", 63),
+      hrOp("d", "2026-11-30T13:00:00Z", 64),
+      hrOp("e", "2026-11-30T14:00:00Z", 65),
+    ]);
+    const target = `cc1:${sourceAccount}/body/heart_rate`;
+    expect(await core.linked.catalog("acc_ada", [target], AGENT)).toEqual([
+      {
+        target,
+        ok: true,
+        rows: 2,
+        earliest: "2026-11-30T11:00:00.000Z",
+        latest: "2026-11-30T13:00:00.000Z",
+      },
+    ]);
   });
 
   it("gives a connection nothing of a table whose rows are all held back, from the cache too", async () => {
