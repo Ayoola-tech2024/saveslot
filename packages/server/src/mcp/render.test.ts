@@ -682,7 +682,7 @@ describe("what 05 §6 asks for", () => {
         tables: [{ ...first, ...change }, ...tables.slice(1)],
       });
     const line =
-      "  dropping it takes its 3 rows out of current reads; they stay in the history, and it cannot be made a current table again; it waits for the user to confirm";
+      "  dropping it takes its 3 rows out of current reads; they stay in the history, and it cannot be made a current table again";
     const shown = rendered({ profile: { rows: 3 } });
     expect(shown.split("\n").filter((l) => l === line)).toHaveLength(1);
     expect(rendered({ profile: { rows: 1 } })).toContain(
@@ -696,7 +696,7 @@ describe("what 05 §6 asks for", () => {
   it("catalog schema: one fixed note on dropping a table when the document has tables (05 §6)", () => {
     const s = sample("catalog_schema");
     const note =
-      "Dropping a table (drop_tables) takes its records out of current reads; they stay in the history, and it cannot be made a current table again; it waits for the user to confirm. slot_describe gives each table's record count.";
+      "Dropping a table (drop_tables) takes its records out of current reads; they stay in the history, and it cannot be made a current table again. slot_describe gives each table's record count.";
     expect(renderResult(s.tool, s.result).split("\n")).toContain(note);
     const doc = s.result["document"] as R;
     expect(renderResult(s.tool, { ...s.result, document: { ...doc, tables: [] } })).not.toContain(

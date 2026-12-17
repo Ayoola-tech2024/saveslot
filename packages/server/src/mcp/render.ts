@@ -884,7 +884,7 @@ function profileOf(tb: R): Part[] {
  * What dropping a table does to its records, shared by slot_describe and slot_definition so the
  * two texts cannot drift apart (05 §6; 03-data-model 07 «Who confirms dropping a table»).
  */
-const DROP_CONSEQUENCE = t`out of current reads; they stay in the history, and it cannot be made a current table again; it waits for the user to confirm`;
+const DROP_CONSEQUENCE = t`out of current reads; they stay in the history, and it cannot be made a current table again`;
 
 /** The fixed note slot_definition gives when the schema document has at least one table (05 §6). */
 const DROP_TABLE_NOTE = t`Dropping a table (drop_tables) takes its records ${DROP_CONSEQUENCE}. slot_describe gives each table's record count.`;
